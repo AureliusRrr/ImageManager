@@ -51,7 +51,8 @@ namespace FrameShelf {
             this.defaultBackupFolder = defaultBackupFolder;
             page = library.Pref("page", Recent);
             Imaging.CachePath = Path.Combine(library.Home, "thumbs");
-            Title = "帧集"; Width = 1210; Height = 790; MinWidth = 680; MinHeight = 490;
+            Title = "帧集 · FrameShelf"; Width = 1210; Height = 790; MinWidth = 680; MinHeight = 490;
+            SetResourceReference(BackgroundProperty, "Base");
             UseLayoutRounding = true;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             using (var markup = Assembly.GetExecutingAssembly().GetManifestResourceStream("Shell.xaml"))
@@ -119,6 +120,7 @@ namespace FrameShelf {
             stage.SizeChanged += (s, e) => ClampPan();
             PreviewKeyDown += HandleKeys;
             SystemEvents.UserPreferenceChanged += OnThemeChanged;
+            SourceInitialized += (s, e) => Theme.ApplyFrame(this);
             Closed += (s, e) => {
                 closing = true;
                 SystemEvents.UserPreferenceChanged -= OnThemeChanged;
@@ -142,7 +144,11 @@ namespace FrameShelf {
             catch (Exception error) { MessageBox.Show(this, error.Message, "帧集", MessageBoxButton.OK, MessageBoxImage.Warning); }
         }
         void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e) {
-            Dispatcher.BeginInvoke(new Action(() => { if (!closing) Theme.Apply(); }));
+            Dispatcher.BeginInvoke(new Action(() => {
+                if (closing) return;
+                Theme.Apply();
+                Theme.ApplyFrame(this, position >= 0);
+            }));
         }
         static T Descendant<T>(DependencyObject node) where T : DependencyObject {
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) {
@@ -222,12 +228,14 @@ namespace FrameShelf {
 
 
         Window Dialog(string title, UIElement content, double width) {
-            return new Window {
+            var dialog = new Window {
                 Title = title, Owner = this, Width = width, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Content = content,
                 Background = Theme.Brush("Base"), Foreground = Theme.Brush("Ink"),
-                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"), FontSize = 14
+                FontFamily = new FontFamily(Theme.Typeface), FontSize = 14
             };
+            dialog.SourceInitialized += (s, e) => Theme.ApplyFrame(dialog);
+            return dialog;
         }
 
         string CurrentAnchor() {
@@ -257,7 +265,7 @@ namespace FrameShelf {
             pagePhotos = library.List(page);
             ApplyGalleryQuery(anchor, retainSelection);
             Find<TextBlock>("TitleText").Text = album != null ? album[1] : page == Favorites ? "我的收藏" : "最近添加";
-            Theme.Nav(Find<Button>("RecentButton"), "\uE917", "最近添加", page == Recent);
+            Theme.Nav(Find<Button>("RecentButton"), "\uE91B", "最近添加", page == Recent);
             Theme.Nav(Find<Button>("FavoritesButton"), "\uEB51", "我的收藏", page == Favorites);
             Theme.Nav(Find<Button>("SettingsButton"), "\uE713", "图库设置", false);
             albumNav.Children.Clear();

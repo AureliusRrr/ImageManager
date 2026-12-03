@@ -17,7 +17,12 @@ namespace FrameShelf {
         public long Size {get;set;}
         public long Added {get;set;}
         public string Identity {get;set;}
-        public string Detail { get { return Missing ? "找不到原文件" : (new FileInfo(FilePath).Extension.TrimStart('.').ToUpperInvariant()+"  ·  "+(Size/1048576.0).ToString("0.##")+" MB"); } }
+        public string Detail { get {
+            var type = Path.GetExtension(FilePath).TrimStart('.').ToUpperInvariant();
+            var size = Size >= 1048576 ? (Size / 1048576.0).ToString("0.#") + " MB"
+                : Size >= 1024 ? (Size / 1024.0).ToString("0.#") + " KB" : Size + " B";
+            return type + "  ·  " + size;
+        } }
         public static Photo Temporary(string path) {
             var f=new FileInfo(path);
             return new Photo {FilePath=f.FullName,Stamp=f.LastWriteTimeUtc.Ticks,Size=f.Exists?f.Length:0,Missing=!f.Exists};

@@ -1,38 +1,110 @@
 using System;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Media;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace FrameShelf {
     internal static class Theme {
-        public static Brush Brush(string key){return (Brush)Application.Current.FindResource(key);}
-        static SolidColorBrush ColorBrush(string hex){var b=new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));b.Freeze();return b;}
-        public static void Apply(){
-            bool dark=Convert.ToInt32(Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1))==0;
-            var r=Application.Current.Resources;
-            var keys=new[]{"Base","Surface","Side","Ink","Muted","Accent","Tint","Edge","Well","Hover"};
-            var palette=dark?new[]{"#1C2022","#272C2F","#222628","#F1F2EC","#ACB4B2","#67BFA7","#253F38","#3B4344","#141819","#323B3B"}:
-                new[]{"#FAFBF8","#FFFFFF","#F1F4EE","#22302C","#5B6963","#216C59","#DDEEE5","#D7DFD8","#E9EEE8","#E7EDE7"};
-            for(int i=0;i<keys.Length;i++)r[keys[i]]=ColorBrush(palette[i]);
-            r[SystemColors.WindowBrushKey]=r["Surface"];r[SystemColors.WindowTextBrushKey]=r["Ink"];r[SystemColors.ControlBrushKey]=r["Side"];
-            r[SystemColors.MenuBrushKey]=r["Surface"];r[SystemColors.MenuTextBrushKey]=r["Ink"];r[SystemColors.ControlTextBrushKey]=r["Ink"];
-            r[SystemColors.HighlightBrushKey]=r["Accent"];r[SystemColors.HighlightTextBrushKey]=dark?ColorBrush("#102A21"):Brushes.White;
+        internal const string Typeface = "Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI";
+        public static bool Dark { get; private set; }
+
+        public static Brush Brush(string key) { return (Brush)Application.Current.FindResource(key); }
+
+        public static void Apply(bool? dark = null) {
+            Dark = dark ?? Convert.ToInt32(Registry.GetValue(
+                @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1)) == 0;
+
+            var resources = Application.Current.Resources;
+            Set(resources, "Base", "#FFFCF0", "#100F0F");
+            Set(resources, "Side", "#F2F0E5", "#1C1B1A");
+            Set(resources, "Surface", "#F8F5EA", "#1C1B1A");
+            Set(resources, "Ink", "#100F0F", "#FFFCF0");
+            Set(resources, "Muted", "#6F6E69", "#B7B5AC");
+            Set(resources, "Edge", "#DAD8CE", "#403E3C");
+            Set(resources, "Well", "#E6E4D9", "#282726");
+            Set(resources, "Hover", "#ECE9DD", "#282726");
+            Set(resources, "Accent", "#5E409D", "#A699D0");
+            Set(resources, "Tint", "#EDE8F2", "#332843");
+            Set(resources, "PrimaryHover", "#4F3685", "#C4B9E0");
+            Set(resources, "OnAccent", "#FFFCF0", "#100F0F");
+            Set(resources, "StatusInk", "#1C6C66", "#5ABDAC");
+            Set(resources, "WarningInk", "#904310", "#FED3AF");
+            Set(resources, "WarningSurface", "#FFE7CE", "#48200D");
+
+            Set(resources, "ViewerBase", "#100F0F");
+            Set(resources, "ViewerSurface", "#1C1B1A");
+            Set(resources, "ViewerControl", "#282726");
+            Set(resources, "ViewerEdge", "#403E3C");
+            Set(resources, "ViewerHover", "#343331");
+            Set(resources, "ViewerInk", "#FFFCF0");
+            Set(resources, "ViewerMuted", "#B7B5AC");
+            Set(resources, "ViewerAccent", "#A699D0");
+            Set(resources, "ViewerTint", "#332843");
+
+            resources[SystemColors.WindowBrushKey] = resources["Surface"];
+            resources[SystemColors.WindowTextBrushKey] = resources["Ink"];
+            resources[SystemColors.ControlBrushKey] = resources["Side"];
+            resources[SystemColors.ControlTextBrushKey] = resources["Ink"];
+            resources[SystemColors.MenuBrushKey] = resources["Surface"];
+            resources[SystemColors.MenuTextBrushKey] = resources["Ink"];
+            resources[SystemColors.HighlightBrushKey] = resources["Accent"];
+            resources[SystemColors.HighlightTextBrushKey] = resources["OnAccent"];
         }
-        public static void Styles(){
-            string xaml=@"<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
-              <Style TargetType='Button'><Setter Property='FontFamily' Value='Microsoft YaHei UI'/><Setter Property='FontSize' Value='13'/><Setter Property='Foreground' Value='{DynamicResource Ink}'/><Setter Property='Background' Value='{DynamicResource Surface}'/><Setter Property='Padding' Value='11,7'/><Setter Property='Cursor' Value='Hand'/>
-              <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Button'><Border x:Name='b' BorderThickness='1' BorderBrush='{DynamicResource Edge}' CornerRadius='6' Background='{TemplateBinding Background}' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' VerticalAlignment='Center'/></Border>
-              <ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource Hover}'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='{DynamicResource Accent}'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.48'/></Trigger></ControlTemplate.Triggers>
-              </ControlTemplate></Setter.Value></Setter></Style></ResourceDictionary>";
-            Application.Current.Resources.MergedDictionaries.Add((ResourceDictionary)System.Windows.Markup.XamlReader.Parse(xaml));
+
+        static void Set(ResourceDictionary resources, string key, string light, string dark = null) {
+            var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(Dark && dark != null ? dark : light));
+            brush.Freeze();
+            resources[key] = brush;
         }
-        public static void Nav(Button b,string glyph,string label,bool selected) {
-            var row=new StackPanel{Orientation=Orientation.Horizontal};
-            row.Children.Add(new TextBlock{Text=glyph,FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=16,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,0,10,0)});
-            row.Children.Add(new TextBlock{Text=label,TextTrimming=TextTrimming.CharacterEllipsis});
-            b.Content=row;b.ToolTip=label;b.HorizontalContentAlignment=HorizontalAlignment.Left;b.SetResourceReference(Control.BackgroundProperty,selected?"Tint":"Side");b.SetResourceReference(Control.ForegroundProperty,selected?"Accent":"Ink");
+
+        public static void Styles() {
+            using (var markup = Assembly.GetExecutingAssembly().GetManifestResourceStream("Theme.xaml"))
+                Application.Current.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Load(markup));
+        }
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+        public static void ApplyFrame(Window window, bool viewer = false) {
+            IntPtr handle = new WindowInteropHelper(window).Handle;
+            if (handle == IntPtr.Zero) return;
+            const int ImmersiveDarkMode = 20, CaptionColor = 35, TextColor = 36;
+            int dark = Dark || viewer ? 1 : 0;
+            DwmSetWindowAttribute(handle, ImmersiveDarkMode, ref dark, sizeof(int));
+            SetFrameColor(handle, CaptionColor, viewer ? "ViewerSurface" : "Side");
+            SetFrameColor(handle, TextColor, viewer ? "ViewerInk" : "Ink");
+        }
+
+        static void SetFrameColor(IntPtr window, int attribute, string brush) {
+            Color color = ((SolidColorBrush)Brush(brush)).Color;
+            int colorRef = color.R | color.G << 8 | color.B << 16;
+            DwmSetWindowAttribute(window, attribute, ref colorRef, sizeof(int));
+        }
+
+        public static void Nav(Button button, string glyph, string label, bool selected) {
+            var row = new DockPanel();
+            var icon = new TextBlock {
+                Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"),
+                FontSize = 15, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 11, 0)
+            };
+            DockPanel.SetDock(icon, Dock.Left);
+            row.Children.Add(icon);
+            row.Children.Add(new TextBlock {
+                Text = label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+                FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal
+            });
+            button.Style = (Style)Application.Current.FindResource("NavigationButton");
+            button.SetValue(Selector.IsSelectedProperty, selected);
+            AutomationProperties.SetName(button, label);
+            button.Content = row;
+            button.ToolTip = label;
         }
     }
 }

@@ -30,11 +30,11 @@ namespace FrameShelf {
             }
             string nested = Directory.CreateDirectory(Path.Combine(fixtures, "子目录")).FullName;
             int copy = 0;
-            foreach (var file in Directory.GetFiles(demo, "*.jpg")) {
-                for (int i = 0; i < 9; i++) File.Copy(file, Path.Combine(fixtures, "样本-" + (++copy) + ".jpg"));
-            }
+            var samples = Directory.GetFiles(demo, "*.jpg");
+            for (int i = 0; i < 9; i++)
+                foreach (var file in samples) File.Copy(file, Path.Combine(fixtures, "样本-" + (++copy) + ".jpg"));
             var png = new PngBitmapEncoder();
-            png.Frames.Add(BitmapFrame.Create(Imaging.Decode(Path.Combine(fixtures, "样本-1.jpg"), 160)));
+            png.Frames.Add(BitmapFrame.Create(Imaging.Decode(Path.Combine(demo, "study-3.jpg"), 160)));
             using (var file = File.Create(Path.Combine(fixtures, "sample.png"))) png.Save(file);
             CheckThumbnailDimensions(output);
             bool checkWebp = args.Length != 3 || args[2] != "--without-webp";
@@ -43,7 +43,7 @@ namespace FrameShelf {
                 File.WriteAllBytes(webp, Convert.FromBase64String("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="));
                 Assert(Imaging.Decode(webp, 0).PixelWidth == 1 && Imaging.Decode(webp, 320).PixelHeight == 1, "WebP viewer and thumbnail decoding");
             }
-            File.Copy(Path.Combine(fixtures, "样本-1.jpg"), Path.Combine(nested, "递归扫描.jpg"));
+            File.Copy(Path.Combine(demo, "study-5.jpg"), Path.Combine(nested, "递归扫描.jpg"));
 
             CheckUpgradeAndRecovery(output,fixtures);
             CheckPathReuse(output,fixtures);
@@ -376,6 +376,7 @@ namespace FrameShelf {
             var panel = Descendant<Tiles>(gallery);
             Assert(VisualTreeHelper.GetChildrenCount(panel) < gallery.Items.Count, "gallery realizes only visible tiles");
             await WaitFor(() => Descendant<Thumb>(gallery)?.Source != null, "thumbnail loads");
+            await CheckAppearance(w, gallery);
             int total = gallery.Items.Count;
             var search = (TextBox)shell.FindName("SearchBox");
             search.Text = "pictures SAMPLE.PNG";
@@ -398,6 +399,7 @@ namespace FrameShelf {
             Press(gallery, Key.Enter);
             await WaitFor(() => full.Source != null, "large image loads");
             Assert(((TextBlock)shell.FindName("ImageName")).Text == photo.Name, "the selected photo opens");
+            await Capture(w, "viewer");
             var heart = (Button)shell.FindName("Heart");
             Click(heart);
             await WaitFor(() => library.ByPath(photo.FilePath)?.Favorite == true && heart.IsEnabled, "favorite updates");
@@ -425,6 +427,47 @@ namespace FrameShelf {
             gallery.SelectedItem = gallery.Items.Cast<Photo>().Single(p => p.Id == albumPhoto);
             Press(gallery, Key.Enter);
             await WaitFor(() => full.Source != null, "image opens from favorites");
+        }
+
+        static async Task CheckAppearance(MainWindow w, ListBox gallery) {
+            var shell = (Grid)w.Content;
+            double width = w.Width, height = w.Height;
+            try {
+                Theme.Apply(false);
+                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(255, 252, 240), "light appearance uses the Paper background");
+                await Capture(w, "gallery-light");
+                Theme.Apply(true);
+                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(16, 15, 15), "dark appearance applies to the existing gallery");
+                await Capture(w, "gallery-dark");
+
+                w.Width = w.MinWidth; w.Height = w.MinHeight;
+                w.UpdateLayout();
+                foreach (var name in new[] { "SearchBox", "AddRoot", "SortPhotos", "FilterFiles" }) {
+                    var control = (FrameworkElement)shell.FindName(name);
+                    var rect = control.TransformToAncestor(shell).TransformBounds(new Rect(control.RenderSize));
+                    Assert(rect.Left >= 0 && rect.Right <= shell.ActualWidth + 1 && rect.Width > 80, name + " fits at minimum width");
+                }
+                Assert(gallery.ActualHeight > 250, "compact layout preserves room for photos");
+                await Capture(w, "gallery-compact");
+            } finally {
+                w.Width = width; w.Height = height;
+                Theme.Apply();
+                w.UpdateLayout();
+            }
+        }
+
+        static async Task Capture(MainWindow window, string name) {
+            string folder = Environment.GetEnvironmentVariable("FRAMESHELF_PREVIEW_DIR");
+            if (string.IsNullOrEmpty(folder)) return;
+            var shell = (Grid)window.Content;
+            window.UpdateLayout();
+            await Task.Delay(280);
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(shell.ActualWidth), (int)Math.Ceiling(shell.ActualHeight),
+                96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(shell);
+            var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using (var file = File.Create(Path.Combine(Directory.CreateDirectory(folder).FullName, name + ".jpg"))) encoder.Save(file);
         }
 
         static void Click(Button button) {

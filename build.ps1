@@ -39,6 +39,6 @@ if ($SmokeTest) {
 $versionFile = Join-Path (Split-Path $target) 'Version.g.cs'
 [IO.File]::WriteAllText($versionFile, ('[assembly:System.Reflection.AssemblyVersion("{0}.0")]' -f $ReleaseVersion) + [Environment]::NewLine +
     '[assembly:System.Reflection.AssemblyProduct("FrameShelf")]' + [Environment]::NewLine + '[assembly:System.Reflection.AssemblyDescription("FrameShelf Image Library")]')
-& $Compiler /nologo /noconfig @startup /platform:x64 /codepage:65001 /optimize+ "/out:$target" @references "/resource:$root\src\Shell.xaml,Shell.xaml" $versionFile @sources
+& $Compiler /nologo /noconfig @startup /platform:x64 /codepage:65001 /optimize+ "/out:$target" @references "/resource:$root\src\Theme.xaml,Theme.xaml" "/resource:$root\src\Shell.xaml,Shell.xaml" $versionFile @sources
 if ($LASTEXITCODE) { throw "Compilation failed ($LASTEXITCODE)." }
 Write-Output $target

@@ -38,6 +38,7 @@ namespace FrameShelf {
             external = fromExplorer;
             Find<Grid>("ViewerPage").Visibility = Visibility.Visible;
             Find<Grid>("LibraryPage").IsEnabled = false;
+            Theme.ApplyFrame(this, viewer: true);
             settingFilm = true;
             film.ItemsSource = sequence;
             settingFilm = false;
@@ -63,6 +64,7 @@ namespace FrameShelf {
             film.ItemsSource = null;
             Find<Grid>("ViewerPage").Visibility = Visibility.Collapsed;
             Find<Grid>("LibraryPage").IsEnabled = true;
+            Theme.ApplyFrame(this);
             external = false;
             if (!wasExternal) library.SetPref("viewer", "");
             RefreshGallery(CurrentAnchor());
@@ -80,8 +82,8 @@ namespace FrameShelf {
             var heart = Find<Button>("Heart");
             bool saved = Current != null && Current.Favorite;
             heart.Content = saved ? "♥  已收藏" : "♡  收藏";
-            heart.SetResourceReference(BackgroundProperty, saved ? "Tint" : "Surface");
-            heart.SetResourceReference(ForegroundProperty, saved ? "Accent" : "Ink");
+            heart.SetResourceReference(BackgroundProperty, saved ? "ViewerTint" : "ViewerControl");
+            heart.SetResourceReference(ForegroundProperty, saved ? "ViewerAccent" : "ViewerInk");
             heart.IsEnabled = Current != null && !loadingFavorite && (!Current.Missing || Current.Id != null);
         }
 

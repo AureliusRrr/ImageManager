@@ -8,17 +8,25 @@ using System.Collections.Specialized;
 namespace FrameShelf {
     // Realize only the visible rows while retaining ListBox keyboard and multi-selection semantics.
     public sealed class Tiles : VirtualizingPanel, IScrollInfo {
-        const double MinimumTileWidth=182, Row=186;
-        double offset,width,height,total;
+        const double MinimumTileWidth = 194;
+        double offset, width, height, total, row = 208;
         int columns=1;
         ItemsControl Owner {get{return ItemsControl.GetItemsOwner(this);}}
         protected override Size MeasureOverride(Size available){
             width=double.IsInfinity(available.Width)?800:Math.Max(1,available.Width);
             height=double.IsInfinity(available.Height)?600:Math.Max(1,available.Height);
-            int count=Owner.Items.Count;columns=Math.Max(1,(int)(width/MinimumTileWidth));
-            total=Math.Ceiling(count/(double)columns)*Row;offset=Math.Min(offset,Math.Max(0,total-height));
-            int first=Math.Min(count,(int)(offset/Row)*columns);
-            int last=Math.Min(count-1,(int)Math.Ceiling((offset+height)/Row)*columns+columns-1);
+            int count = Owner.Items.Count;
+            int nextColumns = Math.Max(1, (int)(width / MinimumTileWidth));
+            double nextRow = Math.Round((width / nextColumns - 14) * 0.72) + 62;
+            if (nextColumns != columns || nextRow != row) {
+                offset = (FirstIndex / nextColumns + offset / row % 1) * nextRow;
+                columns = nextColumns;
+                row = nextRow;
+            }
+            total = Math.Ceiling(count / (double)columns) * row;
+            offset = Math.Min(offset, Math.Max(0, total - height));
+            int first = Math.Min(count, FirstIndex);
+            int last = Math.Min(count - 1, (int)Math.Ceiling((offset + height) / row) * columns + columns - 1);
             var children=InternalChildren;
             var gen=ItemContainerGenerator;
             for(int i=children.Count-1;i>=0;i--){
@@ -32,7 +40,7 @@ namespace FrameShelf {
                     for(int index=first;index<=last;index++,slot++){
                         bool fresh;var child=(UIElement)gen.GenerateNext(out fresh);
                         if(fresh){if(slot>=InternalChildren.Count)AddInternalChild(child);else InsertInternalChild(slot,child);gen.PrepareItemContainer(child);}
-                        child.Measure(new Size(width/columns,Row));
+                        child.Measure(new Size(width / columns, row));
                     }
                 }
             }
@@ -42,7 +50,7 @@ namespace FrameShelf {
         protected override Size ArrangeOverride(Size size){
             for(int i=0;i<InternalChildren.Count;i++){
                 int n=ItemContainerGenerator.IndexFromGeneratorPosition(new GeneratorPosition(i,0));
-                InternalChildren[i].Arrange(new Rect((n%columns)*width/columns,(n/columns)*Row-offset,width/columns,Row));
+                InternalChildren[i].Arrange(new Rect((n % columns) * width / columns, (n / columns) * row - offset, width / columns, row));
             }return size;
         }
         protected override void OnItemsChanged(object sender,ItemsChangedEventArgs e){
@@ -52,10 +60,10 @@ namespace FrameShelf {
             else if(e.Action==NotifyCollectionChangedAction.Move)RemoveInternalChildRange(e.OldPosition.Index,e.ItemUICount);
             InvalidateMeasure();
         }
-        protected override void BringIndexIntoView(int index){double y=(index/columns)*Row;
-            if(y<offset)SetVerticalOffset(y);else if(y+Row>offset+height)SetVerticalOffset(y+Row-height);}
-        public int FirstIndex {get{return (int)(offset/Row)*columns;}}
-        public void AlignIndex(int index){SetVerticalOffset((index/columns)*Row);}
+        protected override void BringIndexIntoView(int index){double y=(index/columns)*row;
+            if(y<offset)SetVerticalOffset(y);else if(y+row>offset+height)SetVerticalOffset(y+row-height);}
+        public int FirstIndex {get{return (int)(offset/row)*columns;}}
+        public void AlignIndex(int index){SetVerticalOffset((index/columns)*row);}
         public Rect MakeVisible(Visual visual,Rect rectangle){
             var child=ItemsControl.ContainerFromElement(Owner,visual) as ListBoxItem;
             if(child!=null){int i=Owner.ItemContainerGenerator.IndexFromContainer(child);if(i>=0)BringIndexIntoView(i);}
