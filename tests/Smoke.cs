@@ -1,0 +1,373 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace FrameShelf {
+    internal static class Smoke {
+        [STAThread]
+        public static int Main(string[] args) {
+            string output = Path.GetFullPath(args[0]);
+            string demo = Path.GetFullPath(args[1]);
+            Directory.CreateDirectory(output);
+            string fixtures = Directory.CreateDirectory(Path.Combine(output, "pictures")).FullName;
+            if(args.Length == 3 && args[2] == "--data-only"){
+                File.Copy(Path.Combine(demo,"study-1.jpg"),Path.Combine(fixtures,"样本-1.jpg"));
+                CheckUpgradeAndRecovery(output,fixtures);
+                CheckBackup(output,fixtures);
+                CheckReleaseSource(output);
+                return 0;
+            }
+            string nested = Directory.CreateDirectory(Path.Combine(fixtures, "子目录")).FullName;
+            int copy = 0;
+            foreach (var file in Directory.GetFiles(demo, "*.jpg")) {
+                for (int i = 0; i < 9; i++) File.Copy(file, Path.Combine(fixtures, "样本-" + (++copy) + ".jpg"));
+            }
+            var png = new PngBitmapEncoder();
+            png.Frames.Add(BitmapFrame.Create(Imaging.Decode(Path.Combine(fixtures, "样本-1.jpg"), 160)));
+            using (var file = File.Create(Path.Combine(fixtures, "sample.png"))) png.Save(file);
+            var webp = Path.Combine(nested, "sample.webp");
+            File.WriteAllBytes(webp, Convert.FromBase64String("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="));
+            BitmapSource webpBitmap;
+            using (var input = File.OpenRead(webp)) {
+                webpBitmap = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+                Assert(webpBitmap.PixelWidth == 1 && webpBitmap.PixelHeight == 1, "static WebP decoding");
+            }
+            Assert(Imaging.Decode(webp, 0).PixelWidth == 1, "viewer WebP decoding");
+
+            CheckUpgradeAndRecovery(output,fixtures);
+            CheckBackup(output,fixtures);
+            CheckReleaseSource(output);
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Theme.Apply(); Theme.Styles();
+            string data = Path.Combine(output, "data");
+            using (var library = new Library(data)) {
+                library.AddRoot(fixtures);
+                library.Scan(System.Threading.CancellationToken.None);
+                Assert(library.List("recent").Count == copy + 2, "initial recursive scan");
+                string a = library.AddAlbum("壁纸");
+                string b = library.AddAlbum("绘画参考");
+                string first = library.List("recent")[0].Id;
+                library.GroupMany(new[] { a, b }, new[] { first });
+                Assert(library.List(a).Single().Id == first && library.List(b).Single().Id == first, "one image in multiple albums");
+
+                string backupFolder = Path.Combine(output,"automatic");
+                var w = new MainWindow(library, null, backupFolder) { ShowInTaskbar = false, ShowActivated = false };
+                w.Loaded += async (sender, e) => {
+                    try {
+                        await CheckSync(w,library,fixtures,output);
+                        await CheckWindow(w, library, first);
+                        var autoBackup = Path.Combine(backupFolder,"library.sqlite");
+                        await WaitFor(()=>File.Exists(autoBackup),"periodic backup runs while the gallery is open",450);
+                        w.Close(); w.WaitForWork();
+                        using(var recovered=new Library(Path.Combine(output,"automatic-restore"))){
+                            recovered.Restore(autoBackup);
+                            Assert(recovered.Pref("page")=="favorites" && recovered.Pref("viewer").Length>0,"exit backup contains final viewing location");
+                        }
+                        var externalPath = Path.Combine(output, "external.jpg");
+                        File.Copy(Directory.GetFiles(demo, "*.jpg").First(), externalPath);
+                        var external = new MainWindow(library, externalPath) { ShowInTaskbar = false, ShowActivated = false };
+                        external.Loaded += async (s, evt) => {
+                            try {
+                                var shell = (Grid)external.Content;
+                                await WaitFor(() => ((Image)shell.FindName("FullImage")).Source != null, "external photo loads");
+                                Assert(library.ByPath(externalPath) == null, "external preview is not indexed");
+                                Click((Button)shell.FindName("Heart"));
+                                await WaitFor(() => library.ByPath(externalPath)?.Favorite == true && ((Button)shell.FindName("Heart")).IsEnabled, "external favorite is added");
+                                external.Close(); external.WaitForWork();
+                                using(var settingsLibrary=new Library(Path.Combine(output,"settings-library"))) {
+                                    var settingsWindow=new MainWindow(settingsLibrary,null,backupFolder) {ShowInTaskbar=false,ShowActivated=false};
+                                    settingsWindow.Show();
+                                    try {
+                                        string feed=Path.Combine(output,"版本发布");
+                                        var next=new Version(ReleaseSource.Current.Major,ReleaseSource.Current.Minor,ReleaseSource.Current.Build+1);
+                                        File.WriteAllText(Path.Combine(feed,ReleaseSource.IndexName),next.ToString());
+                                        settingsLibrary.SetPref("releaseSource",feed);
+                                        settingsWindow.StartUpdateChecks();
+                                        var notice=(Button)((Grid)settingsWindow.Content).FindName("UpdateNotice");
+                                        await WaitFor(()=>notice.IsVisible && notice.Content.ToString().Contains(next.ToString()),"startup detects a new release and displays the update notice");
+                                        await CheckBackupSettings(settingsWindow,backupFolder);
+                                    }
+                                    finally { settingsWindow.Close(); settingsWindow.WaitForWork(); }
+                                }
+                                app.Shutdown(0);
+                            } catch (Exception error) { Console.Error.WriteLine(error); app.Shutdown(1); }
+                        };
+                        external.Show();
+                    } catch (Exception error) { Console.Error.WriteLine(error); app.Shutdown(1); }
+                };
+                int result = app.Run(w);
+                if (result != 0) return result;
+            }
+            using (var reopened = new Library(data)) {
+                Assert(reopened.List("favorites").Count == 3, "favorites persist");
+                Assert(reopened.Pref("page") == "favorites", "gallery page persists");
+                Assert(reopened.Pref("viewer").Length > 0, "last viewed image persists");
+            }
+            Console.WriteLine("Passed: SQLite, PNG/JPEG/WebP, virtualized WPF grid, viewer and switching, favorite, album, external preview and persisted location.");
+            return 0;
+        }
+
+        static void CheckReleaseSource(string output){
+            string folder=Directory.CreateDirectory(Path.Combine(output,"版本发布")).FullName;
+            var source=new ReleaseSource(folder);
+            string index=Path.Combine(folder,ReleaseSource.IndexName);
+            Version next=new Version(ReleaseSource.Current.Major,ReleaseSource.Current.Minor,ReleaseSource.Current.Build+1);
+            File.WriteAllText(index,next.ToString());
+            try {source.ReadAsync().GetAwaiter().GetResult();throw new InvalidOperationException("Missing package accepted.");}
+            catch(FileNotFoundException){}
+            File.WriteAllBytes(source.Package(next),new byte[]{1});
+            Assert(source.ReadAsync().GetAwaiter().GetResult()>ReleaseSource.Current,"newer release is detected in the configured folder");
+            File.WriteAllText(index,ReleaseSource.Current.ToString());
+            File.WriteAllBytes(source.Package(ReleaseSource.Current),new byte[]{1});
+            Assert(source.ReadAsync().GetAwaiter().GetResult()==ReleaseSource.Current,"current release will not prompt");
+            File.WriteAllText(index,"invalid");
+            try {source.ReadAsync().GetAwaiter().GetResult();throw new InvalidOperationException("Invalid release accepted.");}
+            catch(IOException){}
+            var https=new ReleaseSource("https://example.invalid/releases/"+ReleaseSource.IndexName);
+            Assert(https.Package(next)=="https://example.invalid/releases/FrameShelf-"+next+"-x64.msi","HTTPS downloads stay on the configured release origin");
+        }
+
+        static async Task CheckBackupSettings(MainWindow owner,string backupFolder) {
+            var settings=(Button)((Grid)owner.Content).FindName("SettingsButton");
+            var done=new TaskCompletionSource<bool>();
+            var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(35) };
+            timer.Tick += (s,e) => {
+                var dialog=owner.OwnedWindows.Cast<Window>().SingleOrDefault(window=>window.Title=="图库设置" && window.IsVisible);
+                if(dialog==null)return;
+                timer.Stop();
+                try {
+                    var pane=(StackPanel)dialog.Content;
+                    var rows=pane.Children.OfType<StackPanel>();
+                    var buttons=rows.SelectMany(row=>row.Children.OfType<Button>()).Select(b=>(string)b.Content).ToList();
+                    Assert(buttons.Contains("立即备份") && buttons.Contains("从备份恢复…") && buttons.Contains("更改位置…"),"settings exposes backup and restore controls");
+                    Assert(pane.Children.OfType<TextBlock>().Any(t=>t.Text==Path.Combine(backupFolder,"library.sqlite")),"settings shows configured backup path");
+                    done.SetResult(true);
+                } catch(Exception error) { done.SetException(error); }
+                finally { dialog.Close(); }
+            };
+            timer.Start();
+            Click(settings);
+            try {
+                if(await Task.WhenAny(done.Task,Task.Delay(3000))!=done.Task)throw new InvalidOperationException("Settings dialog did not open.");
+                await done.Task;
+            } finally { timer.Stop(); }
+        }
+
+        static void CheckBackup(string output,string fixtureRoot){
+            string file=Path.Combine(fixtureRoot,"样本-1.jpg");
+            string backup=Path.Combine(output,"E盘备份示例","library.sqlite");
+            string id, album, second;
+            long date;
+            using(var lib=new Library(Path.Combine(output,"backup-source"))){
+                var photo=lib.Track(file);id=photo.Id;date=photo.Added;
+                album=lib.AddAlbum("已备份收藏夹");
+                second=lib.AddAlbum("另一个收藏夹");
+                lib.GroupMany(new[]{album,second},new[]{id});
+                lib.AddRoot(fixtureRoot);
+                lib.SetPref("page",album);lib.SetPref("viewer",id);lib.SetPref("anchor:"+album,id);
+                long saved=lib.Backup(backup);
+                Assert(saved==lib.Revision,"backup revision matches the committed snapshot");
+                lib.SetPref("viewer","");
+                lib.Backup(backup);
+                var before=File.ReadAllBytes(backup);
+                lib.SetPref("viewer",id);
+                using(var locked=new FileStream(backup,FileMode.Open,FileAccess.Read,FileShare.Read)){
+                    try { lib.Backup(backup); throw new InvalidOperationException("Backup should fail while destination is locked."); }
+                    catch(IOException) { }
+                    Assert(before.SequenceEqual(File.ReadAllBytes(backup)),"failed backup retains previous bytes");
+                }
+                lib.Backup(backup);
+                Assert(!Directory.GetFiles(Path.GetDirectoryName(backup),"*.tmp").Any(),"backup retries leave no temporary files");
+            }
+            using(var clean=new Library(Path.Combine(output,"backup-reinstalled"))){
+                Assert(!clean.HasBackupContent,"fresh library is skipped by automatic backup");
+                var originalBackup=File.ReadAllBytes(backup);
+                clean.AddAlbum("本地收藏夹");
+                try { clean.Backup(backup);throw new InvalidOperationException("Foreign backup should be protected."); }
+                catch(IOException) { }
+                Assert(originalBackup.SequenceEqual(File.ReadAllBytes(backup)),"fresh installation protects an existing backup");
+                string invalid=Path.Combine(output,"invalid.sqlite");File.WriteAllText(invalid,"invalid");
+                try { clean.Restore(invalid);throw new InvalidOperationException("Invalid restore should fail."); }
+                catch(IOException) { }
+                Assert(clean.Albums().Single()[1]=="本地收藏夹","corrupt backup leaves live library intact");
+                string previous=clean.Restore(backup);
+                Assert(File.Exists(previous),"replacing a library retains a pre-restore snapshot");
+                Assert(originalBackup.SequenceEqual(File.ReadAllBytes(backup)),"restoring leaves the source snapshot intact");
+                Assert(clean.List(album).Single().Id==id && clean.List(second).Single().Id==id && clean.ById(id).Added==date
+                    && clean.ById(id).Favorite && clean.ById(id).FilePath==file,"restore retains original path, date, favorites, and both album links");
+                Assert(clean.Roots().Single()==fixtureRoot && clean.Pref("page")==album && clean.Pref("viewer")==id
+                    && clean.Pref("anchor:"+album)==id,"restore retains root and browsing location");
+                clean.Backup(backup);
+                using(var old=new Library(Path.Combine(output,"backup-check-previous"))){
+                    old.Restore(previous);
+                    Assert(old.Albums().Single()[1]=="本地收藏夹","pre-restore snapshot opens independently");
+                }
+            }
+        }
+
+        static void CheckUpgradeAndRecovery(string output,string fixtureRoot) {
+            string home=Directory.CreateDirectory(Path.Combine(output,"legacy")).FullName;
+            string oldPath=Path.Combine(home,"legacy.jpg");
+            File.Copy(Path.Combine(fixtureRoot,"样本-1.jpg"),oldPath);
+            string dbPath=Path.Combine(home,"library.sqlite");
+            string id, album;
+            long added;
+            using(var lib=new Library(home)){
+                var pic=lib.Track(oldPath);id=pic.Id;added=pic.Added;
+                album=lib.AddAlbum("迁移测试");lib.Group(album,new[]{id},true);
+            }
+            using(var db=new Database(dbPath)){
+                db.Run("PRAGMA foreign_keys=OFF");
+                db.Transaction(delegate{
+                    db.Run("CREATE TABLE legacy(id TEXT PRIMARY KEY,path TEXT COLLATE NOCASE UNIQUE NOT NULL,favorite INTEGER NOT NULL DEFAULT 0,missing INTEGER NOT NULL DEFAULT 0,stamp INTEGER,size INTEGER,added INTEGER,identity TEXT)");
+                    db.Run("INSERT INTO legacy SELECT * FROM photos");db.Run("DROP TABLE photos");
+                    db.Run("ALTER TABLE legacy RENAME TO photos");db.Run("PRAGMA user_version=1");
+                });
+            }
+            using(var migrated=new Library(home)){
+                var member=migrated.List(album).Single();
+                Assert(member.Id==id && member.Favorite && member.Added==added,"v1 schema upgrade preserves album membership and dates");
+            }
+            string destination=Path.Combine(home,"moved.jpg");
+            using(var db=new Database(dbPath))db.Run("INSERT INTO pending VALUES(?,?,?)",id,oldPath,destination);
+            File.Move(oldPath,destination);
+            using(var busy=new FileStream(destination,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
+            using(var waiting=new Library(home)){
+                Assert(waiting.List(album).Single().Id==id,"busy file does not prevent opening the library");
+            }
+            using(var reopened=new Library(home)){
+                Assert(reopened.ByPath(destination)?.Id==id && reopened.List(album).Single().Added==added,"restart reconciles interrupted physical move");
+            }
+        }
+
+        static async Task CheckSync(MainWindow w, Library lib,string root,string output) {
+            var gallery=(ListBox)((Grid)w.Content).FindName("Gallery");
+            string source=Path.Combine(root,"样本-1.jpg");
+            string path=Path.Combine(root,"新图.png");
+            var bytes=File.ReadAllBytes(Path.Combine(root,"sample.png"));
+            using(var writer=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                writer.Write(bytes,0,bytes.Length); writer.Flush();
+                await Task.Delay(750);
+                Assert(lib.ByPath(path)==null,"unfinished output waits for writer");
+            }
+            await WaitFor(()=>gallery.Items.Cast<Photo>().Any(p=>p.FilePath==path),"watcher imports completed output");
+            var pic=lib.ByPath(path);
+            var group=lib.AddAlbum("同步测试");
+            lib.Group(group,new[]{pic.Id},true);
+            string renamed=Path.Combine(root,"新名称.png");
+            File.Move(path,renamed);
+            File.Copy(source,path);
+            await WaitFor(()=>lib.ByPath(renamed)?.Id==pic.Id && lib.ByPath(path)?.Id!=pic.Id && lib.ByPath(path)!=null,"rename and path reuse keep distinct records");
+            Assert(lib.List(group).Single().FilePath==renamed && lib.ByPath(renamed).Added==pic.Added,"external rename preserves group and added date");
+            var staleMove=Path.Combine(output,"stale.png");
+            try{lib.Move(pic,staleMove);}catch(IOException){}
+            Assert(File.Exists(path)&&!File.Exists(staleMove),"stale action cannot move a replacement file");
+            string outside=Directory.CreateDirectory(Path.Combine(output,"outside")).FullName;
+            var unrelated=Path.Combine(outside,"其他.jpg");File.Copy(source,unrelated);
+            var target=Path.Combine(outside,"新名称.png");
+            File.Copy(source,target);
+            try{lib.Move(lib.ById(pic.Id),target);}catch(IOException){}
+            Assert(File.Exists(renamed)&&File.ReadAllBytes(target).SequenceEqual(File.ReadAllBytes(source)),"destination conflict retains both originals");
+            target=Path.Combine(outside,"保留.png");
+            lib.Move(lib.ById(pic.Id),target);
+            await WaitFor(()=>gallery.Items.Cast<Photo>().Any(p=>p.FilePath==target),"managed move refreshes grid");
+            Assert(lib.ByPath(unrelated)==null && lib.ByPath(target).Favorite,"outside move only tracks selected photo");
+            string next=Path.Combine(outside,"外部改名.png");
+            File.Move(target,next);
+            await WaitFor(()=>lib.ByPath(next)?.Id==pic.Id,"recognizes renamed tracked file outside roots");
+            var elsewhere=Directory.CreateDirectory(Path.Combine(output,"elsewhere")).FullName;
+            string unknown=Path.Combine(elsewhere,"不可发现.png");
+            File.Move(next,unknown);
+            await WaitFor(()=>lib.ById(pic.Id).Missing,"missing original stays indexed");
+            Assert(lib.List(group).Single().Id==pic.Id,"missing original retains album");
+            lib.Relink(lib.ById(pic.Id),unknown);
+            Assert(lib.ByPath(unknown).Id==pic.Id && !lib.ById(pic.Id).Missing,"manual relocation preserves original record");
+            lib.Recycle(lib.ById(pic.Id));
+            Assert(!File.Exists(unknown)&&lib.ById(pic.Id)==null,"Windows recycle succeeds before removing index record");
+            lib.DeleteAlbum(group);
+            lib.Recycle(lib.ByPath(path));
+            await WaitFor(()=>!gallery.Items.Cast<Photo>().Any(p=>p.FilePath==path||p.Id==pic.Id),"grid reflects completed operations");
+        }
+
+        static async Task CheckWindow(MainWindow w, Library library, string albumPhoto) {
+            var shell = (Grid)w.Content;
+            var gallery = (ListBox)shell.FindName("Gallery");
+            var title = (TextBlock)shell.FindName("TitleText");
+            await WaitFor(() => Descendant<Tiles>(gallery) != null && gallery.Items.Count > 50, "virtualized gallery loads");
+            var panel = Descendant<Tiles>(gallery);
+            Assert(VisualTreeHelper.GetChildrenCount(panel) < gallery.Items.Count, "gallery realizes only visible tiles");
+            await WaitFor(() => Descendant<Thumb>(gallery)?.Source != null, "thumbnail loads");
+            gallery.SelectedIndex = 1;
+            var photo = (Photo)gallery.SelectedItem;
+            Press(gallery, Key.Enter);
+            var full = (Image)shell.FindName("FullImage");
+            await WaitFor(() => full.Source != null, "large image loads");
+            Assert(((TextBlock)shell.FindName("ImageName")).Text == photo.Name, "the selected photo opens");
+            var heart = (Button)shell.FindName("Heart");
+            Click(heart);
+            await WaitFor(() => library.ByPath(photo.FilePath)?.Favorite == true && heart.IsEnabled, "favorite updates");
+            Assert(((TextBlock)shell.FindName("ImageName")).Text == photo.Name, "favorite stays on current photo");
+            var stage = (Grid)shell.FindName("CanvasArea");
+            var fit = (Button)shell.FindName("Fit");
+            Wheel(stage, 120);
+            Assert(((string)fit.Content).StartsWith("118%"), "wheel over the image zooms");
+            Press(gallery, Key.Right);
+            await WaitFor(() => full.Source != null && ((TextBlock)shell.FindName("ImageName")).Text != photo.Name, "arrow key advances");
+            Assert((string)fit.Content == "适应窗口", "next photo begins at fit");
+            var film = (ListBox)shell.FindName("Film");
+            var filmScroll = Descendant<ScrollViewer>(film);
+            int current = film.SelectedIndex;
+            var beforeScroll = filmScroll.HorizontalOffset;
+            Wheel(film, -120);
+            await WaitFor(() => filmScroll.HorizontalOffset > beforeScroll, "wheel over the filmstrip scrolls horizontally");
+            Assert(film.SelectedIndex == current && (string)fit.Content == "适应窗口", "filmstrip wheel keeps the photo and zoom");
+            film.SelectedIndex = current + 1;
+            await WaitFor(() => full.Source != null && ((TextBlock)shell.FindName("ImageName")).Text == ((Photo)film.SelectedItem).Name, "selecting a filmstrip thumbnail switches photos");
+            Press(gallery, Key.Escape);
+            Assert(((Grid)shell.FindName("ViewerPage")).Visibility == Visibility.Collapsed, "escape returns to grid");
+            Click((Button)shell.FindName("FavoritesButton"));
+            await WaitFor(() => gallery.Items.Count == 2 && title.Text == "我的收藏", "favorites filters the grid");
+            gallery.SelectedItem = gallery.Items.Cast<Photo>().Single(p => p.Id == albumPhoto);
+            Press(gallery, Key.Enter);
+            await WaitFor(() => full.Source != null, "image opens from favorites");
+        }
+
+        static void Click(Button button) {
+            ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)).Invoke();
+        }
+        static void Press(UIElement target, Key key) {
+            target.Focus();
+            var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(target), Environment.TickCount, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent };
+            target.RaiseEvent(args);
+        }
+        static void Wheel(UIElement target, int delta) {
+            var args = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta) { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+            target.RaiseEvent(args);
+        }
+        static T Descendant<T>(DependencyObject parent) where T : DependencyObject {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++) {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                var found = child as T ?? Descendant<T>(child);
+                if (found != null) return found;
+            }
+            return null;
+        }
+        static async Task WaitFor(Func<bool> condition, string detail,int attempts=120) {
+            for (int i = 0; i < attempts && !condition(); i++) await Task.Delay(25);
+            Assert(condition(), detail);
+        }
+        static void Assert(bool condition, string detail) {
+            if (!condition) throw new InvalidOperationException("Failed: " + detail);
+            Console.WriteLine("OK " + detail);
+        }
+    }
+}

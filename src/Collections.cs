@@ -1,0 +1,104 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+
+namespace FrameShelf {
+    internal sealed partial class MainWindow {
+        void AddMenuItem(ItemsControl menu, string title, Action action) {
+            var item = new MenuItem { Header = title };
+            item.Click += (s, e) => ReportErrors(action);
+            menu.Items.Add(item);
+        }
+
+        void OpenGalleryMenu(FrameworkElement owner, PlacementMode placement) {
+            var selected = gallery.SelectedItems.Cast<Photo>().ToList();
+            if (selected.Count == 0) return;
+            var menu = new ContextMenu { PlacementTarget = owner, Placement = placement };
+            var ids = selected.Select(p => p.Id).ToArray();
+            if (selected.Count == 1) AddMenuItem(menu, "打开大图", () => OpenGalleryPhoto(selected[0]));
+            bool add = selected.Any(p => !p.Favorite);
+            AddMenuItem(menu, add ? "加入收藏" : "取消收藏", () => {
+                library.Favorite(ids, add);
+                RefreshGallery(CurrentAnchor());
+                Find<TextBlock>("Status").Text = add ? "已加入我的收藏" : "已取消收藏";
+            });
+            AddMenuItem(menu, "加入收藏夹…", () => ChooseAlbums(ids));
+            if (page != Recent && page != Favorites) AddMenuItem(menu, "从此收藏夹移除", () => {
+                library.Group(page, ids, false);
+                RefreshGallery(CurrentAnchor());
+            });
+            AddFileActions(menu, selected);
+            menu.IsOpen = true;
+        }
+
+        void CreateAlbum() { EditAlbum(null); }
+
+        string EditAlbum(string[] album) {
+            var panel = new StackPanel { Margin = new Thickness(20) };
+            panel.Children.Add(new TextBlock { Text = "收藏夹名称" });
+            var name = new TextBox { Text = album == null ? "" : album[1], Margin = new Thickness(0, 8, 0, 17), MaxLength = 60, Padding = new Thickness(6) };
+            panel.Children.Add(name);
+            var dlg = Dialog(album == null ? "新建收藏夹" : "重命名收藏夹", panel, 385);
+            string result = null;
+            DialogActions(panel, album == null ? "创建" : "保存", () => {
+                string value = name.Text.Trim();
+                if (value.Length == 0 || library.Albums().Any(a => (album == null || a[0] != album[0]) && string.Equals(value, a[1], StringComparison.OrdinalIgnoreCase))) {
+                    MessageBox.Show(dlg, "请输入一个尚未使用的名称。", "收藏夹"); name.Focus(); return;
+                }
+                if (album == null) result = library.AddAlbum(value);
+                else { library.RenameAlbum(album[0], value); result = album[0]; }
+                dlg.DialogResult = true;
+            });
+            dlg.Loaded += (s, e) => { name.Focus(); name.SelectAll(); };
+            if (dlg.ShowDialog() == true) RefreshGallery(CurrentAnchor());
+            return result;
+        }
+
+        void DeleteAlbum(string[] album) {
+            if (MessageBox.Show(this, "删除「" + album[1] + "」？其中的图片仍会保留在图库中。", "删除收藏夹",
+                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            library.DeleteAlbum(album[0]);
+            if (page == album[0]) Navigate(Favorites); else RefreshGallery(CurrentAnchor());
+        }
+
+        void ChooseAlbums(string[] ids) {
+            var albums = library.Albums();
+            if (albums.Count == 0) {
+                var created = EditAlbum(null);
+                if (created != null) {
+                    library.GroupMany(new[] { created }, ids);
+                    RefreshGallery(CurrentAnchor());
+                }
+                return;
+            }
+            var pane = new StackPanel { Margin = new Thickness(20) };
+            pane.Children.Add(new TextBlock { Text = "选择要加入的收藏夹。可以同时选择多个。", Margin = new Thickness(0, 0, 0, 10) });
+            var boxPane = new StackPanel();
+            var boxes = new List<CheckBox>();
+            foreach (var album in albums) {
+                var box = new CheckBox { Content = album[1], Tag = album[0], Margin = new Thickness(0, 3, 0, 3), Foreground = Theme.Brush("Ink") };
+                boxes.Add(box); boxPane.Children.Add(box);
+            }
+            pane.Children.Add(new ScrollViewer { MaxHeight = 270, Content = boxPane, Margin = new Thickness(0, 0, 0, 12) });
+            var dlg = Dialog("加入收藏夹", pane, 410);
+            DialogActions(pane, "加入", () => {
+                var targets = boxes.Where(b => b.IsChecked == true).Select(b => (string)b.Tag).ToList();
+                if (targets.Count == 0) return;
+                library.GroupMany(targets, ids);
+                dlg.DialogResult = true;
+            });
+            if (dlg.ShowDialog() == true) RefreshGallery(CurrentAnchor());
+        }
+
+        void DialogActions(Panel parent, string label, Action action) {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var cancel = new Button { Content = "取消", IsCancel = true, Margin = new Thickness(0, 0, 8, 0) };
+            var ok = new Button { Content = label, IsDefault = true };
+            ok.Click += (s, e) => ReportErrors(action);
+            row.Children.Add(cancel); row.Children.Add(ok); parent.Children.Add(row);
+        }
+    }
+}

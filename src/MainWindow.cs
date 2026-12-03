@@ -1,0 +1,284 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Forms = System.Windows.Forms;
+
+namespace FrameShelf {
+    internal sealed partial class MainWindow : Window {
+        const string Recent = "recent", Favorites = "favorites";
+        readonly Library library;
+        readonly Grid shell;
+        readonly ListBox gallery, film;
+        readonly StackPanel albumNav;
+        readonly Grid stage;
+        readonly Image full;
+        readonly ScaleTransform scale = new ScaleTransform(1, 1);
+        readonly TranslateTransform pan = new TranslateTransform();
+        readonly CancellationTokenSource lifetime = new CancellationTokenSource();
+        readonly string launchFile;
+        Task<bool> scanTask;
+        long displayedRevision;
+        string page;
+        List<Photo> photos = new List<Photo>();
+        List<Photo> sequence = new List<Photo>();
+        int position = -1, loadVersion;
+        bool external, settingFilm, loadingFavorite, closing;
+        Point? drag;
+        Photo Current { get { return position < 0 ? null : sequence[position]; } }
+
+        public MainWindow(Library library, string launchFile, string defaultBackupFolder = null) {
+            this.library = library;
+            this.launchFile = launchFile;
+            this.defaultBackupFolder = defaultBackupFolder;
+            page = library.Pref("page", Recent);
+            Imaging.CachePath = Path.Combine(library.Home, "thumbs");
+            Title = "帧集"; Width = 1210; Height = 790; MinWidth = 680; MinHeight = 490;
+            UseLayoutRounding = true;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            using (var markup = Assembly.GetExecutingAssembly().GetManifestResourceStream("Shell.xaml"))
+                shell = (Grid)XamlReader.Load(markup);
+            Content = shell;
+            gallery = Find<ListBox>("Gallery"); film = Find<ListBox>("Film");
+            albumNav = Find<StackPanel>("AlbumNav");
+            stage = Find<Grid>("CanvasArea"); full = Find<Image>("FullImage");
+            var transform = new TransformGroup();
+            transform.Children.Add(scale); transform.Children.Add(pan);
+            full.RenderTransform = transform;
+            full.IsHitTestVisible = false;
+
+            Bind("RecentButton", () => Navigate(Recent));
+            Bind("FavoritesButton", () => Navigate(Favorites));
+            Bind("NewAlbum", CreateAlbum);
+            Bind("AddRoot", AddDirectory); Bind("EmptyAdd", AddDirectory);
+            Bind("BatchMenu", () => OpenGalleryMenu(Find<Button>("BatchMenu"), PlacementMode.Bottom));
+            Bind("SettingsButton", OpenSettings);
+            Bind("UpdateNotice", OpenUpdateSettings);
+            Bind("Back", CloseViewer);
+            Bind("Prev", () => Step(-1)); Bind("Next", () => Step(1));
+            Bind("Fit", ResetZoom);
+            Find<Button>("Heart").Click += async (s, e) => await ToggleCurrentFavorite();
+            Bind("Locate", () => Relocate(Current));
+            Find<Button>("Locate").Visibility = Visibility.Collapsed;
+            Find<Button>("EmptyRestore").Click += async (s,e) => await RestoreBackup(ChooseBackup(this));
+            Find<Button>("NewAlbum").SetValue(AutomationProperties.NameProperty, "新建收藏夹");
+            Find<Button>("Prev").SetValue(AutomationProperties.NameProperty, "上一张");
+            Find<Button>("Next").SetValue(AutomationProperties.NameProperty, "下一张");
+
+            gallery.MouseDoubleClick += (s, e) => {
+                var item = PhotoAt(e.OriginalSource as DependencyObject);
+                if (e.ChangedButton == MouseButton.Left && item != null &&
+                    (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0) {
+                    OpenGalleryPhoto(item); e.Handled = true;
+                }
+            };
+            gallery.PreviewMouseRightButtonDown += (s, e) => {
+                var item = PhotoAt(e.OriginalSource as DependencyObject);
+                if (item == null) return;
+                if (!gallery.SelectedItems.Contains(item)) gallery.SelectedItem = item;
+                OpenGalleryMenu(gallery, PlacementMode.MousePoint);
+                e.Handled = true;
+            };
+            gallery.ContextMenuOpening += (s, e) => {
+                if (gallery.SelectedItems.Count == 0) return;
+                OpenGalleryMenu(gallery, PlacementMode.MousePoint); e.Handled = true;
+            };
+            gallery.SelectionChanged += (s, e) => Find<Button>("BatchMenu").IsEnabled = gallery.SelectedItems.Count > 0;
+            film.SelectionChanged += (s, e) => { if (!settingFilm && film.SelectedIndex >= 0) ShowPhoto(film.SelectedIndex); };
+            film.PreviewMouseWheel += (s, e) => {
+                var scroll = Descendant<ScrollViewer>(film);
+                if (scroll == null) return;
+                if (e.Delta > 0) scroll.LineLeft(); else scroll.LineRight();
+                e.Handled = true;
+            };
+            stage.PreviewMouseWheel += ZoomWheel;
+            stage.MouseLeftButtonDown += BeginPan;
+            stage.MouseMove += MovePan;
+            stage.MouseLeftButtonUp += (s, e) => EndPan();
+            stage.LostMouseCapture += (s, e) => { drag = null; };
+            stage.SizeChanged += (s, e) => ClampPan();
+            PreviewKeyDown += HandleKeys;
+            SystemEvents.UserPreferenceChanged += OnThemeChanged;
+            Closed += (s, e) => {
+                closing = true;
+                SystemEvents.UserPreferenceChanged -= OnThemeChanged;
+                StopMonitoring();
+                updateTimer.Stop();
+                lifetime.Cancel();
+                FinishBackups();
+            };
+            Closing += (s, e) => {
+                if (loadingFavorite || batchActive || restoring) { e.Cancel = true; return; }
+                ReportErrors(SaveLocation);
+            };
+            Loaded += OnLoaded;
+        }
+
+        T Find<T>(string name) where T : FrameworkElement { return (T)shell.FindName(name); }
+        void Bind(string name, Action action) { Find<Button>(name).Click += (s, e) => ReportErrors(action); }
+        void ReportErrors(Action action) {
+            try { action(); }
+            catch (Exception error) { MessageBox.Show(this, error.Message, "帧集", MessageBoxButton.OK, MessageBoxImage.Warning); }
+        }
+        void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e) {
+            Dispatcher.BeginInvoke(new Action(() => { if (!closing) Theme.Apply(); }));
+        }
+        static T Descendant<T>(DependencyObject node) where T : DependencyObject {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) {
+                DependencyObject child = VisualTreeHelper.GetChild(node, i);
+                var match = child as T ?? Descendant<T>(child);
+                if (match != null) return match;
+            }
+            return null;
+        }
+        Photo PhotoAt(DependencyObject hit) {
+            return hit == null ? null : (ItemsControl.ContainerFromElement(gallery, hit) as ListBoxItem)?.DataContext as Photo;
+        }
+
+        async void OnLoaded(object sender, RoutedEventArgs e) {
+            if (string.IsNullOrEmpty(launchFile)) RestoreLocation();
+            else {
+                RefreshGallery(library.Pref("anchor:" + page), false);
+                ReportErrors(() => OpenExternal(launchFile));
+            }
+            StartMonitoring();
+            StartBackups();
+
+            await Scan();
+        }
+
+        void RestoreLocation() {
+            page = library.Pref("page", Recent);
+            RefreshGallery(library.Pref("anchor:" + page), false);
+            string last = library.Pref("viewer");
+            var saved = photos.FirstOrDefault(p => p.Id == last);
+            if (saved != null) OpenViewer(photos, saved, false);
+        }
+
+        async Task Scan() {
+            if (closing) return;
+            if (scanTask != null || batchActive || restoring) { SignalScan(); return; }
+
+            using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
+                scanTask = Task.Run(() => library.Scan(cancel.Token));
+                try {
+                    bool retry = await scanTask;
+                    if (retry) nextSweep = DateTime.UtcNow.AddSeconds(2);
+                    if (closing) return;
+                    if (displayedRevision != library.Revision) RefreshAfterFiles();
+                    UpdateWatches();
+                } catch (OperationCanceledException) { }
+                catch (Exception error) {
+                    if (!closing) Find<TextBlock>("Status").Text = "扫描未完成 · " + error.Message;
+                } finally { scanTask = null; }
+            }
+        }
+
+        public void WaitForWork() {
+            try { scanTask?.GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { }
+            catch (Exception) { /* Scan reports its own failure while the window is open. */ }
+            exitBackup?.GetAwaiter().GetResult();
+        }
+
+        async void AddDirectory() {
+            if (scanTask != null) { Find<TextBlock>("Status").Text = "当前扫描结束后可以添加目录。"; return; }
+            using (var dialog = new Forms.FolderBrowserDialog {
+                Description = "选择包含图片的目录。帧集会读取其中的图片和子目录。", ShowNewFolderButton = false
+            }) {
+                if (dialog.ShowDialog(new NativeOwner(this)) != Forms.DialogResult.OK) return;
+                ReportErrors(() => library.AddRoot(dialog.SelectedPath));
+            }
+            Navigate(Recent);
+            UpdateWatches();
+            await Scan();
+        }
+
+        sealed class NativeOwner : Forms.IWin32Window {
+            public IntPtr Handle { get; private set; }
+            public NativeOwner(Window owner) { Handle = new System.Windows.Interop.WindowInteropHelper(owner).Handle; }
+        }
+
+
+        Window Dialog(string title, UIElement content, double width) {
+            return new Window {
+                Title = title, Owner = this, Width = width, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Content = content,
+                Background = Theme.Brush("Base"), Foreground = Theme.Brush("Ink"),
+                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"), FontSize = 14
+            };
+        }
+
+        string CurrentAnchor() {
+            if (photos.Count == 0) return "";
+            var panel = Descendant<Tiles>(gallery);
+            return panel == null ? "" : photos[Math.Min(panel.FirstIndex, photos.Count - 1)].Id;
+        }
+
+        void SaveLocation() {
+            library.SetPref("page", page);
+            var anchor = CurrentAnchor();
+            if (anchor.Length != 0) library.SetPref("anchor:" + page, anchor);
+            if (!external) library.SetPref("viewer", Current?.Id ?? "");
+        }
+
+        void Navigate(string next) {
+            SaveLocation();
+            page = next; library.SetPref("page", next); library.SetPref("viewer", "");
+            RefreshGallery(library.Pref("anchor:" + page), false);
+        }
+
+        void RefreshGallery(string anchor, bool retainSelection = true) {
+            var selected = retainSelection ? new HashSet<string>(gallery.SelectedItems.Cast<Photo>().Select(p => p.Id)) : new HashSet<string>();
+            var albums = library.Albums();
+            var album = albums.FirstOrDefault(a => a[0] == page);
+            if (page != Recent && page != Favorites && album == null) page = Recent;
+            displayedRevision = library.Revision;
+            photos = library.List(page);
+            gallery.ItemsSource = photos;
+            foreach (var p in photos.Where(p => selected.Contains(p.Id))) gallery.SelectedItems.Add(p);
+            Find<Button>("BatchMenu").IsEnabled = gallery.SelectedItems.Count > 0;
+            Find<TextBlock>("TitleText").Text = album != null ? album[1] : page == Favorites ? "我的收藏" : "最近添加";
+            Find<TextBlock>("CountText").Text = photos.Count + " 张图片" + (page == Recent ? " · 按添加日期排列" : "");
+            var empty = Find<StackPanel>("Empty"); empty.Visibility = photos.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            Find<StackPanel>("EmptyActions").Visibility = page == Recent ? Visibility.Visible : Visibility.Collapsed;
+            Find<TextBlock>("EmptyTitle").Text = page == Recent ? "图库里还没有图片" : "这里还没有收藏的图片";
+            Find<TextBlock>("EmptyHint").Text = page == Recent ? "选择一个图片目录，即可浏览其中的插画和照片。"
+                : page == Favorites ? "在大图中点爱心，或右键收藏缩略图。" : "在缩略图的右键菜单中，可以把图片加入收藏夹。";
+            Theme.Nav(Find<Button>("RecentButton"), "\uE917", "最近添加", page == Recent);
+            Theme.Nav(Find<Button>("FavoritesButton"), "\uEB51", "我的收藏", page == Favorites);
+            Theme.Nav(Find<Button>("SettingsButton"), "\uE713", "图库设置", false);
+            albumNav.Children.Clear();
+            foreach (var a in albums) {
+                var button = new Button { Margin = new Thickness(0, 0, 0, 3) };
+                Theme.Nav(button, "\uE8B7", a[1], page == a[0]);
+                button.Click += (s, e) => ReportErrors(() => Navigate(a[0]));
+                button.ContextMenu = new ContextMenu();
+                AddMenuItem(button.ContextMenu, "重命名…", () => EditAlbum(a));
+                AddMenuItem(button.ContextMenu, "删除收藏夹…", () => DeleteAlbum(a));
+                albumNav.Children.Add(button);
+            }
+
+            var index = photos.FindIndex(p => p.Id == anchor);
+            var latest = photos;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                if (latest != photos) return;
+                Descendant<Tiles>(gallery)?.AlignIndex(Math.Max(0, index));
+            }));
+        }
+    }
+}

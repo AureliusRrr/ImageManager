@@ -1,0 +1,227 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Forms = System.Windows.Forms;
+
+namespace FrameShelf {
+    internal sealed partial class MainWindow {
+        readonly string defaultBackupFolder;
+        readonly DispatcherTimer backupTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        Task<long> backupTask;
+        Task exitBackup;
+        bool restoring;
+        long savedBackupRevision = -1, observedBackupRevision = -1;
+        string savedBackupFile, runningBackupFile;
+        string BackupErrorFile { get { return Path.Combine(library.Home,"backup-error.txt"); } }
+        DateTime nextBackupAttempt;
+        string backupError;
+        const string BackupName = "library.sqlite";
+
+        string BackupFolder { get { return library.Pref("backupFolder",defaultBackupFolder ?? ""); } }
+        string BackupFile { get { return Path.Combine(BackupFolder, BackupName); } }
+
+        void StartBackups() {
+            if (defaultBackupFolder == null) return;
+            try { if (File.Exists(BackupErrorFile)) backupError = File.ReadAllText(BackupErrorFile); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            if (backupError != null) Find<TextBlock>("Status").Text = "上次备份未完成 · " + backupError;
+            backupTimer.Tick += async (s,e) => {
+                if (closing || restoring || batchActive || scanTask != null || backupTask != null || !library.HasBackupContent) return;
+                long revision = library.Revision;
+                if (revision == savedBackupRevision && string.Equals(BackupFile,savedBackupFile,StringComparison.OrdinalIgnoreCase)) return;
+                if (revision != observedBackupRevision) {
+                    observedBackupRevision = revision;
+                    nextBackupAttempt = DateTime.UtcNow.AddSeconds(5);
+                }
+                if (DateTime.UtcNow >= nextBackupAttempt) await BackupNow();
+            };
+            backupTimer.Start();
+        }
+
+        async Task<bool> BackupNow(bool saveLocation=false) {
+            if (backupTask != null || restoring) return false;
+            string file = BackupFile;
+            try {
+                if (saveLocation) SaveLocation();
+                runningBackupFile = file;
+                backupTask = Task.Run(() => library.Backup(file));
+                savedBackupRevision = await backupTask;
+                savedBackupFile = file;
+                ClearBackupError();
+                return true;
+            } catch (Exception error) {
+                backupError = error.Message;
+                nextBackupAttempt = DateTime.UtcNow.AddMinutes(1);
+                if (!closing) Find<TextBlock>("Status").Text = "备份未完成 · " + error.Message;
+                return false;
+            } finally { backupTask = null; runningBackupFile = null; }
+        }
+
+        void FinishBackups() {
+            backupTimer.Stop();
+            if (defaultBackupFolder == null || !library.HasBackupContent) return;
+            string destination = BackupFile;
+            long saved = string.Equals(destination,savedBackupFile,StringComparison.OrdinalIgnoreCase) ? savedBackupRevision : -1;
+            var inProgress = backupTask;
+            bool sameDestination = string.Equals(destination,runningBackupFile,StringComparison.OrdinalIgnoreCase);
+            var scanning = scanTask;
+            exitBackup = Task.Run(async () => {
+                if (scanning != null) {
+                    try { await scanning.ConfigureAwait(false); }
+                    catch (Exception) { /* The scan owns its diagnostics. */ }
+                }
+                try {
+                    if (inProgress != null) {
+                        try { long result = await inProgress.ConfigureAwait(false); if (sameDestination) saved = result; }
+                        catch (Exception) { /* Retry once before exit. */ }
+                    }
+                    if (saved != library.Revision) library.Backup(destination);
+                } catch (Exception error) {
+                    try { File.WriteAllText(BackupErrorFile,error.Message); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    return;
+                }
+                RemoveBackupErrorFile();
+            });
+        }
+
+        void ClearBackupError() {
+            if (backupError != null && !closing && Find<TextBlock>("Status").Text.Contains(backupError))
+                Find<TextBlock>("Status").Text = "";
+            backupError = null;
+            RemoveBackupErrorFile();
+        }
+
+        void RemoveBackupErrorFile() {
+            try { File.Delete(BackupErrorFile); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        void OpenSettings() {
+            var pane = new StackPanel { Margin = new Thickness(20) };
+            pane.Children.Add(new TextBlock { Text = "扫描目录", FontSize = 19, FontWeight = FontWeights.SemiBold });
+            var paths = new ListBox { Margin = new Thickness(0, 12, 0, 8), MinHeight = 85, MaxHeight = 145, ItemsSource = library.Roots() };
+            pane.Children.Add(paths);
+            var sources = new StackPanel { Orientation = Orientation.Horizontal };
+            var add = new Button { Content = "添加目录" };
+            var remove = new Button { Content = "停止扫描", Margin = new Thickness(8,0,0,0), IsEnabled = false };
+            var scan = new Button { Content = "重新扫描", Margin = new Thickness(8,0,0,0) };
+            sources.Children.Add(add); sources.Children.Add(remove); sources.Children.Add(scan); pane.Children.Add(sources);
+
+            pane.Children.Add(new TextBlock { Text = "图库备份", FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0,22,0,6) });
+            pane.Children.Add(new TextBlock { Text = "自动保存收藏、添加日期和设置。原图继续放在原目录。", TextWrapping = TextWrapping.Wrap });
+            var backupPath = new TextBlock { Margin = new Thickness(0,8,0,3), TextWrapping = TextWrapping.Wrap, Foreground = Theme.Brush("Muted") };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,10), Foreground = Theme.Brush("Muted") };
+            pane.Children.Add(backupPath); pane.Children.Add(status);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal };
+            var change = new Button { Content = "更改位置…" };
+            var save = new Button { Content = "立即备份", Margin = new Thickness(8,0,0,0) };
+            var restore = new Button { Content = "从备份恢复…", Margin = new Thickness(8,0,0,0) };
+            actions.Children.Add(change); actions.Children.Add(save); actions.Children.Add(restore); pane.Children.Add(actions);
+            var versions = new Button { Content = "版本与更新…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,16,0,0) };
+            pane.Children.Add(versions);
+            var done = new Button { Content = "完成", IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0,12,0,0) };
+            pane.Children.Add(done);
+            var dlg = Dialog("图库设置", pane, 550);
+
+            Action refreshBackup = () => {
+                backupPath.Text = BackupFile;
+                status.Text = backupError ?? (File.Exists(BackupFile)
+                    ? "备份文件更新于 " + File.GetLastWriteTime(BackupFile).ToString("yyyy-MM-dd HH:mm")
+                    : "尚未创建备份");
+            };
+            refreshBackup();
+            add.Click += (s,e) => { dlg.Close(); AddDirectory(); };
+            scan.Click += async (s,e) => { dlg.Close(); await Scan(); };
+            versions.Click += (s,e) => { dlg.Close(); OpenUpdateSettings(); };
+            paths.SelectionChanged += (s,e) => remove.IsEnabled = paths.SelectedItem != null;
+            remove.Click += (s,e) => ReportErrors(() => {
+                var path = paths.SelectedItem as string;
+                if (path == null) return;
+                if (MessageBox.Show(dlg,"停止从这个目录收录新图？已入库的图片和收藏会保留。","停止扫描",
+                    MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                library.RemoveRoot(path);
+                paths.ItemsSource = library.Roots();
+                UpdateWatches();
+            });
+            change.Click += (s,e) => ReportErrors(() => {
+                using (var picker = new Forms.FolderBrowserDialog { Description = "选择存放图库备份的文件夹", SelectedPath = BackupFolder }) {
+                    if (picker.ShowDialog(new NativeOwner(dlg)) != Forms.DialogResult.OK) return;
+                    if (string.Equals(Path.GetFullPath(picker.SelectedPath).TrimEnd('\\'), Path.GetFullPath(library.Home).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                        throw new IOException("请选择图库目录以外的位置。");
+                    library.SetPref("backupFolder",picker.SelectedPath);
+                    backupError = null;
+                    savedBackupRevision = -1;
+                    refreshBackup();
+                }
+            });
+            save.Click += async (s,e) => {
+                actions.IsEnabled = false;
+                if (backupTask != null) {
+                    status.Text = "正在备份，稍后可以重试。";
+                } else {
+                    status.Text = "正在备份…";
+                    await BackupNow(true);
+                    refreshBackup();
+                }
+                actions.IsEnabled = true;
+            };
+            restore.Click += async (s,e) => {
+                string picked = ChooseBackup(dlg);
+                if (picked == null) return;
+                dlg.Close();
+                await RestoreBackup(picked);
+            };
+            dlg.ShowDialog();
+        }
+
+        string ChooseBackup(Window owner) {
+            var picker = new OpenFileDialog {
+                Title = "选择图库备份", Filter = "图库备份 (*.sqlite)|*.sqlite",
+                InitialDirectory = Directory.Exists(BackupFolder) ? BackupFolder : Path.GetPathRoot(BackupFolder),
+                FileName = BackupName
+            };
+            return picker.ShowDialog(owner) == true ? picker.FileName : null;
+        }
+
+        async Task RestoreBackup(string picked) {
+            if (picked == null || restoring) return;
+            if (library.HasBackupContent && MessageBox.Show(this,"用选中的备份恢复图库？恢复前会保存当前图库的副本。",
+                "恢复图库",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            restoring = true;
+            shell.IsEnabled = false;
+            var status = Find<TextBlock>("Status");
+            status.Text = "正在恢复图库…";
+            try {
+                if (backupTask != null) {
+                    try { await backupTask; }
+                    catch (Exception) { /* BackupNow displays the error. */ }
+                }
+                if (scanTask != null) {
+                    try { await scanTask; }
+                    catch (Exception) { /* Scan displays the error. */ }
+                }
+                SaveLocation();
+                string previous = await Task.Run(() => library.Restore(picked));
+                ClearBackupError();
+                savedBackupRevision = -1;
+                RestoreLocation();
+                UpdateWatches();
+                SignalScan();
+                status.Text = "图库已恢复";
+                if (previous != null) MessageBox.Show(this,"恢复前的图库副本已保存：\n"+previous,"图库已恢复");
+            } catch (Exception error) {
+                status.Text = "恢复失败 · " + error.Message;
+                MessageBox.Show(this,error.Message,"恢复图库",MessageBoxButton.OK,MessageBoxImage.Warning);
+            } finally { restoring = false; shell.IsEnabled = true; }
+        }
+    }
+}

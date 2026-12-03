@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#f7f8f5">
+<title>帧集 · 本地图片库</title><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#gallery">跳到图片</a>
+<div id="shell">
+<aside id="side" aria-label="图库导航">
+  <div class="brand"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span><span>帧集</span></div>
+  <div class="nav-section"><h2>图片库</h2><nav id="primary"></nav></div>
+  <div class="nav-section collections"><header><h2>收藏夹</h2><button class="icon-btn small" data-act="album-new" aria-label="新建收藏夹" title="新建收藏夹" data-icon="plus"></button></header><nav id="albums"></nav></div>
+  <div class="side-foot"><button class="nav-btn" data-act="trash-view"><span data-icon="trash"></span><span>回收站</span><small id="trash-count"></small></button><button class="nav-btn" data-act="settings"><span data-icon="sliders"></span><span>图库设置</span></button>
+    <div class="local-caption"><span data-icon="drive"></span><span>本地原型</span></div></div>
+</aside>
+<button id="scrim" aria-label="关闭导航" hidden></button>
+<main id="main">
+  <header class="topbar"><div class="crumb"><button class="icon-btn mobile-menu" data-act="nav" aria-label="切换导航" data-icon="menu"></button><span data-icon="library"></span><span>图片库</span><span class="slash">/</span><strong id="crumb"></strong></div>
+    <div class="top-actions"><button class="quiet open-file" data-act="temp-open"><span data-icon="open"></span>打开图片</button><button class="primary" data-act="import-menu" aria-haspopup="menu"><span data-icon="plus"></span>添加到图库</button></div></header>
+  <section class="library-head"><div><h1 id="page-title"></h1><p id="summary"></p></div>
+    <div class="tools"><label class="search"><span data-icon="search"></span><input id="search" type="search" placeholder="搜索图片" aria-label="搜索当前页面的图片"></label>
+      <button class="tool-btn" data-act="select" aria-pressed="false"><span data-icon="check-box"></span><span>选择</span></button>
+      <div class="density" aria-label="缩略图大小"><button data-act="large" aria-label="大缩略图" title="大缩略图" data-icon="grid"></button><button data-act="compact" aria-label="紧凑缩略图" title="紧凑缩略图" data-icon="dense"></button></div>
+    </div></section>
+  <div id="selection-bar" hidden></div>
+  <div id="gallery" tabindex="-1" aria-label="图片网格"></div>
+</main>
+</div>
+<section id="viewer" role="dialog" aria-modal="true" aria-label="图片查看器" hidden>
+  <header><button class="quiet" data-act="close-view"><span data-icon="back"></span><span>返回</span></button><div class="viewer-heading"><strong id="v-name"></strong><small id="v-meta"></small></div><button id="v-fav" class="tool-btn" data-act="viewer-fav"></button></header>
+  <div id="stage" tabindex="0" aria-label="大图，滚轮缩放，放大后拖动"><img id="full" draggable="false" alt=""><p id="missing" hidden></p><button class="view-arrow previous" data-act="prev" aria-label="上一张" data-icon="left"></button><button class="view-arrow next" data-act="next" aria-label="下一张" data-icon="right"></button><button id="zoom" class="zoom" data-act="fit" title="恢复全图"></button></div>
+  <div id="film" aria-label="同组缩略图"></div>
+</section>
+<div id="menu" role="menu" hidden></div>
+<dialog id="dialog"><form id="dialog-form"><header><h2 id="dialog-title"></h2><button class="icon-btn" type="button" data-act="dialog-close" aria-label="关闭" data-icon="x"></button></header><div id="dialog-body"></div><footer id="dialog-foot"></footer></form></dialog>
+<div role="status" id="toast" hidden></div>
+<input type="file" id="pick-files" accept=".jpg,.jpeg,.png,.webp" multiple hidden><input type="file" id="pick-folder" webkitdirectory multiple hidden><input type="file" id="pick-temp" multiple accept=".jpg,.jpeg,.png,.webp" hidden>
+<script src="app.js" defer></script></body></html>

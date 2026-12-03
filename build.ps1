@@ -1,0 +1,44 @@
+[CmdletBinding()]
+param([string]$Compiler, [switch]$SmokeTest, [version]$ReleaseVersion = '1.0.0', [string]$OutputDirectory)
+
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+$framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+if (!$Compiler) {
+    $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere) {
+        $install = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath
+        if ($install) {
+            $candidate = Join-Path $install 'MSBuild\Current\Bin\Roslyn\csc.exe'
+            if (Test-Path -LiteralPath $candidate) { $Compiler = $candidate }
+        }
+    }
+}
+if (!$Compiler) { throw 'Install Visual Studio Build Tools with MSBuild, or pass the path to Roslyn csc.exe with -Compiler.' }
+
+if ($ReleaseVersion.Build -lt 0 -or $ReleaseVersion.Build -gt 65534 -or $ReleaseVersion.Major -gt 255 -or $ReleaseVersion.Minor -gt 255 -or $ReleaseVersion.Revision -ne -1) {
+    throw 'Use a three-part MSI version within 255.255.65534.'
+}
+$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $root 'out' }
+[void][System.IO.Directory]::CreateDirectory($out)
+$references = @(
+    'System.dll', 'System.Core.dll', 'System.Xml.dll', 'System.Xaml.dll', 'System.Windows.Forms.dll',
+    'WPF\WindowsBase.dll', 'WPF\PresentationCore.dll', 'WPF\PresentationFramework.dll'
+) | ForEach-Object { '/reference:' + (Join-Path $framework $_) }
+$sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' | Select-Object -ExpandProperty FullName)
+$target = Join-Path $out 'FrameShelf.exe'
+$startup = @('/target:winexe', '/main:FrameShelf.Program')
+if ($SmokeTest) {
+    $testOut = Join-Path $out 'smoke'
+    [void][System.IO.Directory]::CreateDirectory($testOut)
+    $target = Join-Path $testOut 'FrameShelf.exe'
+    $startup = @('/target:exe', '/main:FrameShelf.Smoke')
+    $sources += Join-Path $root 'tests\Smoke.cs'
+    $references += @('UIAutomationProvider.dll', 'UIAutomationTypes.dll') | ForEach-Object { '/reference:' + (Join-Path $framework ('WPF\' + $_)) }
+}
+$versionFile = Join-Path (Split-Path $target) 'Version.g.cs'
+[IO.File]::WriteAllText($versionFile, ('[assembly:System.Reflection.AssemblyVersion("{0}.0")]' -f $ReleaseVersion) + [Environment]::NewLine +
+    '[assembly:System.Reflection.AssemblyProduct("FrameShelf")]' + [Environment]::NewLine + '[assembly:System.Reflection.AssemblyDescription("FrameShelf Image Library")]')
+& $Compiler /nologo /noconfig @startup /platform:x64 /codepage:65001 /optimize+ "/out:$target" @references "/resource:$root\src\Shell.xaml,Shell.xaml" $versionFile @sources
+if ($LASTEXITCODE) { throw "Compilation failed ($LASTEXITCODE)." }
+Write-Output $target

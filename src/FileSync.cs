@@ -1,0 +1,167 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Microsoft.Win32;
+using Forms = System.Windows.Forms;
+
+namespace FrameShelf {
+    internal sealed partial class MainWindow {
+        readonly Dictionary<string,FileSystemWatcher> watchers = new Dictionary<string,FileSystemWatcher>(StringComparer.OrdinalIgnoreCase);
+        readonly DispatcherTimer monitor = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        DateTime nextSweep;
+        int dirty;
+        bool batchActive;
+
+        void SignalScan() { Interlocked.Exchange(ref dirty, 1); }
+
+        void StartMonitoring() {
+            UpdateWatches();
+            nextSweep = DateTime.UtcNow.AddSeconds(30);
+            monitor.Tick += async (s,e) => {
+                if (closing || batchActive || restoring || scanTask != null) return;
+                if (Interlocked.Exchange(ref dirty,0) == 0 && DateTime.UtcNow < nextSweep) return;
+                nextSweep = DateTime.UtcNow.AddSeconds(30);
+                await Scan();
+            };
+            monitor.Start();
+        }
+        void StopMonitoring() {
+            monitor.Stop();
+            foreach (var watch in watchers.Values) watch.Dispose();
+            watchers.Clear();
+        }
+        void UpdateWatches() {
+            var paths = new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
+            var roots = library.Roots();
+            foreach (string root in roots) paths[root] = true;
+            foreach (var p in library.List("recent")) {
+                string dir = Path.GetDirectoryName(p.FilePath);
+                if (!roots.Any(r => p.FilePath.StartsWith(r.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))) paths[dir] = false;
+            }
+            foreach (string dir in watchers.Keys.ToArray()) {
+                bool recursive;
+                if (paths.TryGetValue(dir,out recursive) && watchers[dir].IncludeSubdirectories == recursive &&
+                    watchers[dir].EnableRaisingEvents && Directory.Exists(dir)) continue;
+                watchers[dir].Dispose(); watchers.Remove(dir);
+            }
+            foreach (var path in paths) {
+                if (watchers.ContainsKey(path.Key) || !Directory.Exists(path.Key)) continue;
+                var watcher = new FileSystemWatcher();
+                try {
+                    watcher.Path = path.Key;
+                    watcher.IncludeSubdirectories = path.Value;
+                    watcher.NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite;
+                    watcher.Created += (s,e) => SignalScan();
+                    watcher.Changed += (s,e) => SignalScan();
+                    watcher.Deleted += (s,e) => SignalScan();
+                    watcher.Renamed += (s,e) => SignalScan();
+                    watcher.Error += (s,e) => SignalScan();
+                    watcher.EnableRaisingEvents = true;
+                    watchers.Add(path.Key,watcher);
+                    // Cover changes between enumeration and installing a new watcher.
+                    SignalScan();
+                } catch (IOException) { watcher.Dispose(); }
+                catch (UnauthorizedAccessException) { watcher.Dispose(); }
+                catch (ArgumentException) { watcher.Dispose(); }
+            }
+        }
+
+        void RefreshAfterFiles() {
+            RefreshGallery(CurrentAnchor());
+            var old = Current;
+            if (old == null) return;
+            var indexed = library.List("recent").ToDictionary(p=>p.Id);
+            bool changed = false;
+            for (int i=0;i<sequence.Count;i++) {
+                var item=sequence[i]; Photo fresh;
+                if (item.Id == null || !indexed.TryGetValue(item.Id,out fresh)) continue;
+                if (item.FilePath == fresh.FilePath && item.Missing == fresh.Missing && item.Stamp == fresh.Stamp && item.Size == fresh.Size) continue;
+                sequence[i] = fresh;
+                changed = true;
+            }
+            if (changed) {
+                settingFilm = true;
+                film.Items.Refresh(); film.SelectedIndex = position;
+                settingFilm = false;
+                if (Current != old) ShowPhoto(position);
+            }
+        }
+
+        void AddFileActions(ContextMenu menu,List<Photo> selected) {
+            menu.Items.Add(new Separator());
+            if(selected.All(p=>p.Missing)) {
+                if(selected.Count==1) AddMenuItem(menu,"重新定位原文件…",()=>Relocate(selected[0]));
+                AddMenuItem(menu,"移除缺失记录…",()=>{
+                    if(MessageBox.Show(this,"从图库移除选中的 "+selected.Count+" 条缺失记录及其收藏关系？","移除记录",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                    foreach(var p in selected)library.ForgetMissing(p.Id);
+                    RefreshAfterFiles();
+                });
+                return;
+            }
+            var move = new MenuItem { Header = "移动到" };
+            foreach(string dir in library.Targets()) AddMenuItem(move,dir,()=>RunBatch(selected,dir));
+            AddMenuItem(move,"选择目标目录…",()=>{
+                using (var picker=new Forms.FolderBrowserDialog {Description="移动原文件到目录",ShowNewFolderButton=true}) {
+                    if(picker.ShowDialog(new NativeOwner(this))==Forms.DialogResult.OK) RunBatch(selected,picker.SelectedPath);
+                }
+            });
+            menu.Items.Add(move);
+            AddMenuItem(menu,"移到回收站…",()=>{
+                if(MessageBox.Show(this,"将选中的 "+selected.Count+" 个原文件移到 Windows 回收站？","移到回收站",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)RunBatch(selected,null);
+            });
+        }
+        async void RunBatch(List<Photo> items,string directory) {
+            if(batchActive)return;
+            batchActive=true;
+            shell.IsEnabled=false;
+            var failures=new List<string>();
+            int succeeded=0;
+            try {
+                foreach(var p in items) {
+                    try {
+                        if(directory==null) library.Recycle(p);
+                        else {
+                            string target=Path.Combine(directory,p.Name);
+                            if(string.Equals(target,p.FilePath,StringComparison.OrdinalIgnoreCase))throw new IOException("已经在目标目录");
+                            if(File.Exists(target)||library.ByPath(target)!=null){
+                                if(MessageBox.Show(this,p.Name+" 在目标目录已有同名记录。使用带编号的新文件名？选择“否”将跳过。","同名图片",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)
+                                    throw new IOException("已跳过同名图片");
+                                int suffix=2;
+                                do { target=Path.Combine(directory,Path.GetFileNameWithoutExtension(p.Name)+" ("+(suffix++)+")"+Path.GetExtension(p.Name)); }
+                                while(File.Exists(target)||library.ByPath(target)!=null);
+                            }
+                            await Task.Run(()=>library.Move(p,target));
+                        }
+                        succeeded++;
+                    } catch(Exception error){failures.Add(p.Name+" · "+error.Message);}
+                    await Dispatcher.Yield(DispatcherPriority.Background);
+                }
+                if(directory!=null && succeeded>0)library.RememberTarget(directory);
+                RefreshAfterFiles(); UpdateWatches();
+                string status=(directory==null?"已移到回收站 ":"已移动 ")+succeeded+" / "+items.Count+" 张";
+                Find<TextBlock>("Status").Text=status;
+                if(failures.Count>0) {
+                    var details=new TextBox{Text=string.Join(Environment.NewLine,failures),IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
+                        VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=350,Margin=new Thickness(16)};
+                    Dialog(status,details,480).ShowDialog();
+                }
+            }catch(Exception error){MessageBox.Show(this,error.Message,"文件操作");}
+            finally {batchActive=false;shell.IsEnabled=true;SignalScan();}
+        }
+        void Relocate(Photo p) {
+            if(p==null||p.Id==null)return;
+            var picker=new OpenFileDialog {Title="重新定位 "+p.Name,FileName=p.Name,Filter="图片|*.png;*.jpg;*.jpeg;*.webp"};
+            if(picker.ShowDialog(this)!=true)return;
+            var existing=library.ByPath(picker.FileName);
+            if(existing!=null && !existing.Missing && existing.Id!=p.Id &&
+                MessageBox.Show(this,"此图片已在图库中。合并两条记录的收藏夹，并保留原记录的添加日期？","重新定位",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            library.Relink(p,picker.FileName,existing?.Id);RefreshAfterFiles();UpdateWatches();
+        }
+    }
+}

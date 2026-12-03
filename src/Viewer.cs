@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace FrameShelf {
+    internal sealed partial class MainWindow {
+        readonly SemaphoreSlim fullDecode = new SemaphoreSlim(1);
+        CancellationTokenSource pictureRequest;
+
+        void OpenGalleryPhoto(Photo p) {
+            OpenViewer(photos, p, false);
+        }
+
+        void OpenExternal(string suppliedPath) {
+            var path = Path.GetFullPath(suppliedPath);
+            if (!Library.Supported(path) || !File.Exists(path)) throw new IOException("找不到图片，或图片格式不受支持。");
+            var items = Directory.EnumerateFiles(Path.GetDirectoryName(path)).Where(Library.Supported)
+                .OrderBy(p => p, StringComparer.CurrentCultureIgnoreCase)
+                .Select(p => library.PreviewFile(p)).ToList();
+            var first = items.FirstOrDefault(p => string.Equals(p.FilePath, path, StringComparison.OrdinalIgnoreCase));
+            if (first != null) OpenViewer(items, first, true);
+        }
+
+        void OpenViewer(IEnumerable<Photo> items, Photo first, bool fromExplorer) {
+            sequence = items.ToList();
+            int index = sequence.FindIndex(p => p.Id != null ? p.Id == first.Id : p.FilePath == first.FilePath);
+            if (index < 0) return;
+            external = fromExplorer;
+            Find<Grid>("ViewerPage").Visibility = Visibility.Visible;
+            Find<Grid>("LibraryPage").IsEnabled = false;
+            settingFilm = true;
+            film.ItemsSource = sequence;
+            settingFilm = false;
+            ShowPhoto(index);
+            stage.Focus();
+        }
+
+        void Step(int delta) {
+            if (!loadingFavorite && position + delta >= 0 && position + delta < sequence.Count)
+                ShowPhoto(position + delta);
+        }
+
+        void CloseViewer() {
+            if (position < 0 || loadingFavorite) return;
+            pictureRequest?.Cancel();
+            var target = Current;
+            bool wasExternal = external;
+            loadVersion++;
+            ResetZoom();
+            full.Source = null;
+            position = -1;
+            sequence.Clear();
+            film.ItemsSource = null;
+            Find<Grid>("ViewerPage").Visibility = Visibility.Collapsed;
+            Find<Grid>("LibraryPage").IsEnabled = true;
+            external = false;
+            if (!wasExternal) library.SetPref("viewer", "");
+            RefreshGallery(CurrentAnchor());
+            var item = photos.FirstOrDefault(p => p.Id == target.Id);
+            if (!wasExternal && item != null) {
+                gallery.SelectedItem = item;
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                    if (position < 0 && gallery.Items.Contains(item)) gallery.ScrollIntoView(item);
+                }));
+            }
+            gallery.Focus();
+        }
+
+        void UpdateHeart() {
+            var heart = Find<Button>("Heart");
+            bool saved = Current != null && Current.Favorite;
+            heart.Content = saved ? "♥  已收藏" : "♡  收藏";
+            heart.SetResourceReference(BackgroundProperty, saved ? "Tint" : "Surface");
+            heart.SetResourceReference(ForegroundProperty, saved ? "Accent" : "Ink");
+            heart.IsEnabled = Current != null && !loadingFavorite && (!Current.Missing || Current.Id != null);
+        }
+
+        async Task ToggleCurrentFavorite() {
+            var photo = Current;
+            if (photo == null || loadingFavorite) return;
+            loadingFavorite = true; UpdateHeart(); film.IsEnabled = false;
+            try {
+                bool add = !photo.Favorite;
+                var saved = await Task.Run(() => library.SetFavorite(photo, add));
+                if (closing) return;
+                photo.Id = saved.Id; photo.Added = saved.Added; photo.Favorite = saved.Favorite; photo.Missing = saved.Missing;
+                if (!external) library.SetPref("viewer", saved.Id);
+                UpdateWatches();
+            } catch (Exception error) {
+                if (!closing) MessageBox.Show(this, error.Message, "收藏失败");
+            } finally {
+                loadingFavorite = false;
+                if (!closing) { film.IsEnabled = true; UpdateHeart(); }
+            }
+        }
+
+        async void ShowPhoto(int index) {
+            if (index < 0 || index >= sequence.Count) return;
+            pictureRequest?.Cancel();
+            var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            pictureRequest = request;
+            int version = ++loadVersion;
+            position = index;
+            var photo = Current;
+            Find<TextBlock>("ImageName").Text = photo.Name;
+            Find<TextBlock>("ImageIndex").Text = (index + 1) + " / " + sequence.Count;
+            Find<Button>("Prev").IsEnabled = index > 0;
+            Find<Button>("Next").IsEnabled = index < sequence.Count - 1;
+            UpdateHeart();
+            settingFilm = true;
+            film.SelectedIndex = index;
+            film.ScrollIntoView(photo);
+            settingFilm = false;
+            ResetZoom();
+            full.Source = null;
+            Find<StackPanel>("ImageError").Visibility = Visibility.Visible;
+            Find<Button>("Locate").Visibility = Visibility.Collapsed;
+            Find<TextBlock>("ErrorText").Text = "正在读取图片…";
+            if (!external) library.SetPref("viewer", photo.Id ?? "");
+            try {
+                if (photo.Missing) throw new FileNotFoundException();
+                await fullDecode.WaitAsync(request.Token);
+                BitmapSource bitmap;
+                try { bitmap = await Task.Run(() => Imaging.Decode(photo.FilePath, 0), request.Token); }
+                finally { fullDecode.Release(); }
+                if (version != loadVersion || closing) return;
+                full.Source = bitmap;
+                Find<StackPanel>("ImageError").Visibility = Visibility.Collapsed;
+                Find<TextBlock>("ImageIndex").Text += "  ·  " + bitmap.PixelWidth + " × " + bitmap.PixelHeight;
+            } catch (OperationCanceledException) { }
+            catch (Exception) {
+                if (version == loadVersion && !closing) {
+                    bool missing = photo.Missing || !File.Exists(photo.FilePath);
+                    Find<TextBlock>("ErrorText").Text = missing ? "找不到原文件" : "无法读取这张图片";
+                    Find<Button>("Locate").Visibility = missing && photo.Id != null ? Visibility.Visible : Visibility.Collapsed;
+                }
+            } finally {
+                if (ReferenceEquals(pictureRequest, request)) pictureRequest = null;
+                request.Dispose();
+            }
+        }
+
+        void HandleKeys(object sender, KeyEventArgs e) {
+            if (position >= 0) {
+                if (e.Key == Key.Escape) CloseViewer();
+                else if (e.Key == Key.Left) Step(-1);
+                else if (e.Key == Key.Right) Step(1);
+                else return;
+            } else if (gallery.IsKeyboardFocusWithin && e.Key == Key.Enter && gallery.SelectedItem is Photo image) {
+                OpenGalleryPhoto(image);
+            } else if (gallery.IsKeyboardFocusWithin && (e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))) {
+                var selected = gallery.SelectedItem;
+                var placement = (gallery.ItemContainerGenerator.ContainerFromItem(selected) as FrameworkElement) ?? gallery;
+                OpenGalleryMenu(placement, PlacementMode.Bottom);
+            } else return;
+            e.Handled = true;
+        }
+
+        void ResetZoom() {
+            scale.ScaleX = scale.ScaleY = 1;
+            pan.X = pan.Y = 0;
+            EndPan();
+            UpdateZoomText();
+        }
+        void UpdateZoomText() {
+            Find<Button>("Fit").Content = scale.ScaleX == 1 ? "适应窗口" : Math.Round(scale.ScaleX * 100) + "%  ·  适应窗口";
+            stage.Cursor = scale.ScaleX > 1 ? Cursors.Hand : Cursors.Arrow;
+        }
+        void ClampPan() {
+            var image = full.Source;
+            if (image == null || stage.ActualWidth <= 0 || stage.ActualHeight <= 0) return;
+            double fit = Math.Min(stage.ActualWidth / image.Width, stage.ActualHeight / image.Height);
+            double x = Math.Max(0, (image.Width * fit * scale.ScaleX - stage.ActualWidth) / 2);
+            double y = Math.Max(0, (image.Height * fit * scale.ScaleY - stage.ActualHeight) / 2);
+            pan.X = Math.Max(-x, Math.Min(x, pan.X));
+            pan.Y = Math.Max(-y, Math.Min(y, pan.Y));
+        }
+        void ZoomWheel(object sender, MouseWheelEventArgs e) {
+            if (full.Source == null) return;
+            var pointer = e.GetPosition(stage);
+            double x = pointer.X - stage.ActualWidth / 2, y = pointer.Y - stage.ActualHeight / 2;
+            double previous = scale.ScaleX;
+            scale.ScaleX = scale.ScaleY = Math.Max(1, Math.Min(12, previous * Math.Pow(1.18, e.Delta / 120d)));
+            double factor = scale.ScaleX / previous;
+            pan.X = x - (x - pan.X) * factor; pan.Y = y - (y - pan.Y) * factor;
+            ClampPan(); UpdateZoomText();
+            e.Handled = true;
+        }
+        void BeginPan(object sender, MouseButtonEventArgs e) {
+            if (scale.ScaleX == 1 || !ReferenceEquals(e.OriginalSource, stage)) return;
+            var pointer = e.GetPosition(stage);
+            drag = new Point(pointer.X - pan.X, pointer.Y - pan.Y);
+            stage.CaptureMouse();
+        }
+        void MovePan(object sender, MouseEventArgs e) {
+            if (drag == null) return;
+            var pointer = e.GetPosition(stage);
+            pan.X = pointer.X - drag.Value.X;
+            pan.Y = pointer.Y - drag.Value.Y;
+            ClampPan();
+        }
+        void EndPan() {
+            drag = null;
+            if (stage.IsMouseCaptured) stage.ReleaseMouseCapture();
+        }
+    }
+}

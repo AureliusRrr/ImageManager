@@ -1,0 +1,13 @@
+# 帧集 Windows 安装包
+
+在 Windows 11 x64 上，从项目根目录运行 PowerShell。构建使用 Visual Studio 的 Roslyn 编译器、系统 WPF 程序集、Windows Installer 和 makecab。
+
+```powershell
+.\packaging\build-msi.ps1 -ReleaseVersion 1.0.0
+```
+
+安装包和 `frameshelf-version.txt` 会出现在 `out\release`。版本号使用三段数字。发布修改后的程序时递增版本号。将新版 MSI 放入原发布目录后，最后更新版本清单。安装用户启动帧集时会检查一次，此后每六小时检查。个人使用可以直接保留这个目录。若使用 HTTPS，在同一目录托管这两个文件，并在「图库设置 → 版本与更新」填写清单的完整 HTTPS 地址。
+
+双击 MSI 为当前用户安装。开始菜单中搜索 **FrameShelf**。在资源管理器中右键图片，进入「打开方式」选择 FrameShelf。通过 Windows「设置 → 应用 → 安装的应用」卸载。图库、原图和 E 盘备份均独立于程序安装目录。
+
+安装验证脚本位于 `tests\Installer.ps1`。在没有安装帧集的测试用户下，向它传入两个不同版本的 MSI（`-Baseline` 和 `-Release`），可以验证首次安装、文件关联、开始菜单、升级、降级拦截和卸载。
