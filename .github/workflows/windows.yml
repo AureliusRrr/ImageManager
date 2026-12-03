@@ -1,0 +1,25 @@
+name: Windows build and smoke tests
+
+on:
+  push:
+    branches: [main, 'codex/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build FrameShelf
+        run: .\build.ps1
+      - name: Run gallery and library smoke tests
+        run: |
+          $smoke = .\build.ps1 -SmokeTest
+          $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
+          & $smoke $fixtures (Join-Path $PWD 'prototype\art') --without-webp
+          exit $LASTEXITCODE
