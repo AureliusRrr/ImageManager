@@ -95,25 +95,27 @@ namespace FrameShelf {
 
         void AddFileActions(ContextMenu menu,List<Photo> selected) {
             menu.Items.Add(new Separator());
-            if(selected.All(p=>p.Missing)) {
+            var missing = selected.Where(p => p.Missing).ToList();
+            var available = selected.Where(p => !p.Missing).ToList();
+            if(missing.Count > 0) {
                 if(selected.Count==1) AddMenuItem(menu,"重新定位原文件…",()=>Relocate(selected[0]));
                 AddMenuItem(menu,"移除缺失记录…",()=>{
-                    if(MessageBox.Show(this,"从图库移除选中的 "+selected.Count+" 条缺失记录及其收藏关系？","移除记录",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-                    foreach(var p in selected)library.ForgetMissing(p.Id);
+                    if(MessageBox.Show(this,"从图库移除选中的 "+missing.Count+" 条缺失记录及其收藏关系？","移除记录",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+                    foreach(var p in missing)library.ForgetMissing(p.Id);
                     RefreshAfterFiles();
                 });
-                return;
             }
-            var move = new MenuItem { Header = "移动到" };
-            foreach(string dir in library.Targets()) AddMenuItem(move,dir,()=>RunBatch(selected,dir));
+            if (available.Count == 0) return;
+            var move = new MenuItem { Header = missing.Count == 0 ? "移动到" : "移动可用原图到" };
+            foreach(string dir in library.Targets()) AddMenuItem(move,dir,()=>RunBatch(available,dir));
             AddMenuItem(move,"选择目标目录…",()=>{
                 using (var picker=new Forms.FolderBrowserDialog {Description="移动原文件到目录",ShowNewFolderButton=true}) {
-                    if(picker.ShowDialog(new NativeOwner(this))==Forms.DialogResult.OK) RunBatch(selected,picker.SelectedPath);
+                    if(picker.ShowDialog(new NativeOwner(this))==Forms.DialogResult.OK) RunBatch(available,picker.SelectedPath);
                 }
             });
             menu.Items.Add(move);
-            AddMenuItem(menu,"移到回收站…",()=>{
-                if(MessageBox.Show(this,"将选中的 "+selected.Count+" 个原文件移到 Windows 回收站？","移到回收站",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)RunBatch(selected,null);
+            AddMenuItem(menu, missing.Count == 0 ? "移到回收站…" : "将可用原图移到回收站…",()=>{
+                if(MessageBox.Show(this,"将选中的 "+available.Count+" 个原文件移到 Windows 回收站？","移到回收站",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)RunBatch(available,null);
             });
         }
         async void RunBatch(List<Photo> items,string directory) {
@@ -129,12 +131,12 @@ namespace FrameShelf {
                         else {
                             string target=Path.Combine(directory,p.Name);
                             if(string.Equals(target,p.FilePath,StringComparison.OrdinalIgnoreCase))throw new IOException("已经在目标目录");
-                            if(File.Exists(target)||library.ByPath(target)!=null){
+                            if(File.Exists(target)||library.ByPath(target, includeMissing: false)!=null){
                                 if(MessageBox.Show(this,p.Name+" 在目标目录已有同名记录。使用带编号的新文件名？选择“否”将跳过。","同名图片",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)
                                     throw new IOException("已跳过同名图片");
                                 int suffix=2;
                                 do { target=Path.Combine(directory,Path.GetFileNameWithoutExtension(p.Name)+" ("+(suffix++)+")"+Path.GetExtension(p.Name)); }
-                                while(File.Exists(target)||library.ByPath(target)!=null);
+                                while(File.Exists(target)||library.ByPath(target, includeMissing: false)!=null);
                             }
                             await Task.Run(()=>library.Move(p,target));
                         }

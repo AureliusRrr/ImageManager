@@ -17,7 +17,12 @@ namespace FrameShelf {
         public long Size {get;set;}
         public long Added {get;set;}
         public string Identity {get;set;}
-        public string Detail { get { return Missing ? "找不到原文件" : (new FileInfo(FilePath).Extension.TrimStart('.').ToUpperInvariant()+"  ·  "+(Size/1048576.0).ToString("0.##")+" MB"); } }
+        public string Detail { get {
+            var type = Path.GetExtension(FilePath).TrimStart('.').ToUpperInvariant();
+            var size = Size >= 1048576 ? (Size / 1048576.0).ToString("0.#") + " MB"
+                : Size >= 1024 ? (Size / 1024.0).ToString("0.#") + " KB" : Size + " B";
+            return type + "  ·  " + size;
+        } }
         public static Photo Temporary(string path) {
             var f=new FileInfo(path);
             return new Photo {FilePath=f.FullName,Stamp=f.LastWriteTimeUtc.Ticks,Size=f.Exists?f.Length:0,Missing=!f.Exists};
@@ -76,7 +81,11 @@ namespace FrameShelf {
             if(view=="favorites") return db.Run(sql+"WHERE p.favorite=1"+order).Select(Row).ToList();
             return db.Run(sql+"JOIN members m ON p.id=m.photo WHERE m.album=?"+order,view).Select(Row).ToList();
         }}
-        public Photo ByPath(string path){lock(gate){return db.Run("SELECT "+Columns+" FROM photos p WHERE path=? ORDER BY missing,added DESC LIMIT 1",Path.GetFullPath(path)).Select(Row).FirstOrDefault();}}
+        public Photo ByPath(string path, bool includeMissing = true) { lock (gate) {
+            var sql = "SELECT " + Columns + " FROM photos p WHERE path=?";
+            sql += includeMissing ? " ORDER BY missing,added DESC LIMIT 1" : " AND missing=0";
+            return db.Run(sql, Path.GetFullPath(path)).Select(Row).FirstOrDefault();
+        } }
         public Photo ById(string id){lock(gate){return db.Run("SELECT "+Columns+" FROM photos p WHERE id=?",id).Select(Row).FirstOrDefault();}}
         public string Pref(string key,string fallback=""){lock(gate){var r=db.Run("SELECT value FROM prefs WHERE key=?",key);return r.Count==0?fallback:r[0][0];}}
         public void SetPref(string key,string value){lock(gate){if(Pref(key)==value)return;db.Run("INSERT OR REPLACE INTO prefs VALUES(?,?)",key,value);Changed();}}
@@ -105,7 +114,7 @@ namespace FrameShelf {
         public Photo SetFavorite(Photo photo,bool value){lock(gate)using(fileLock.Enter()){
             string id=photo.Id;
             db.Transaction(delegate{
-                id=id??Track(photo.FilePath).Id;
+                id=id??TrackFile(photo.FilePath, inTransaction: true).Id;
                 if(ById(id)==null)throw new IOException("这条记录已移除，请重新打开图片。");
                 db.Run("UPDATE photos SET favorite=? WHERE id=?",value?1:0,id);
                 if(!value)db.Run("DELETE FROM members WHERE photo=?",id);
@@ -120,31 +129,56 @@ namespace FrameShelf {
         [StructLayout(LayoutKind.Sequential)] struct FileInfoNative{public uint attributes; public System.Runtime.InteropServices.ComTypes.FILETIME creation,access,write; public uint volume,highSize,lowSize,links,highId,lowId;}
         [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle file,out FileInfoNative info);
         static string FileKey(FileStream stream) {FileInfoNative i;if(!GetFileInformationByHandle(stream.SafeFileHandle,out i))return "";return string.Format("{0:X8}-{1:X8}{2:X8}-{3:X8}{4:X8}",i.volume,i.highId,i.lowId,i.creation.dwHighDateTime,i.creation.dwLowDateTime);}
-        public Photo Track(string path){lock(gate)using(fileLock.Enter()){
-            var f=new FileInfo(path);
-            if(!Supported(path)||!f.Exists)throw new IOException("图片不存在或格式不受支持。");
-            Photo old=ByPath(f.FullName);
+        public Photo Track(string path) { lock (gate) using (fileLock.Enter()) return TrackFile(path); }
 
-            string key;
-            // Wait for writers to release the image before recording its metadata.
-            using(var stream=new FileStream(f.FullName,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)){
-                if(stream.Length==0)throw new IOException("图片仍在写入。");
-                key=FileKey(stream);
+        Photo TrackFile(string path, bool inTransaction = false, string expectedIdentity = null) {
+            if (!Supported(path)) throw new IOException("图片格式不受支持。");
+            var file = new FileInfo(path);
+            // Keep the path and image stable while reading metadata and updating the index.
+            using (var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                long size = stream.Length;
+                if (size == 0) throw new IOException("图片仍在写入。");
+                string key = FileKey(stream);
+                if (expectedIdentity != null && key != expectedIdentity) return null;
+                long stamp = file.LastWriteTimeUtc.Ticks;
+                var old = ByPath(file.FullName);
+                Photo displaced = null;
+                if (old != null) {
+                    bool hasIdentity = !string.IsNullOrEmpty(old.Identity);
+                    if (hasIdentity && key.Length > 0 && old.Identity != key) {
+                        if (!old.Missing) displaced = old;
+                        old = null;
+                    } else if (old.Missing && (!hasIdentity || key.Length == 0)) {
+                        old = null;
+                    } else if (key.Length == 0 && hasIdentity) {
+                        key = old.Identity;
+                    }
+                }
+                if (old == null && key.Length > 0) {
+                    var matches = db.Run("SELECT " + Columns + " FROM photos p WHERE identity=?", key).Select(Row).ToList();
+                    old = matches.FirstOrDefault(p => string.Equals(p.FilePath, file.FullName, StringComparison.OrdinalIgnoreCase));
+                    if (old == null) {
+                        var absent = matches.Where(p => !IsSameFile(p)).Take(2).ToList();
+                        if (absent.Count == 1) old = absent[0];
+                    }
+                }
+                if (old == null && expectedIdentity != null) return null;
+                if (old != null && !old.Missing && old.FilePath == file.FullName && old.Stamp == stamp && old.Size == size && old.Identity == key) return old;
+
+                string id = old?.Id ?? Guid.NewGuid().ToString("N");
+                Action store = () => {
+                    if (displaced != null) db.Run("UPDATE photos SET missing=1 WHERE id=?", displaced.Id);
+                    if (old == null) db.Run("INSERT INTO photos(id,path,stamp,size,added,identity) VALUES(?,?,?,?,?,?)",
+                        id, file.FullName, stamp, size, DateTime.UtcNow.Ticks, key);
+                    else db.Run("UPDATE photos SET path=?,stamp=?,size=?,identity=?,missing=0 WHERE id=?",
+                        file.FullName, stamp, size, key, id);
+                };
+                if (displaced != null && !inTransaction) db.Transaction(store);
+                else store();
+                Changed();
+                return ById(id);
             }
-            if(old!=null && key.Length>0 && !string.IsNullOrEmpty(old.Identity) && old.Identity!=key){
-                if(!old.Missing){db.Run("UPDATE photos SET missing=1 WHERE id=?",old.Id);Changed();}
-                old=null;
-            }
-            if(old!=null && !old.Missing && old.FilePath==f.FullName && old.Stamp==f.LastWriteTimeUtc.Ticks && old.Size==f.Length)return old;
-            if(old==null && key.Length>0) {
-                var matches=db.Run("SELECT "+Columns+" FROM photos p WHERE identity=?",key).Select(Row).Where(p=>p.Missing || !IsSameFile(p)).ToList();
-                if(matches.Count==1) old=matches[0];
-            }
-            string id=old==null?Guid.NewGuid().ToString("N"):old.Id;
-            if(old==null)db.Run("INSERT INTO photos(id,path,stamp,size,added,identity) VALUES(?,?,?,?,?,?)",id,f.FullName,f.LastWriteTimeUtc.Ticks,f.Length,DateTime.UtcNow.Ticks,key);
-            else db.Run("UPDATE photos SET path=?,stamp=?,size=?,identity=?,missing=0 WHERE id=?",f.FullName,f.LastWriteTimeUtc.Ticks,f.Length,key,id);
-            Changed();return ByPath(f.FullName);
-        }}
+        }
         static IEnumerable<string> Files(string root){
             var pending=new Stack<string>();pending.Push(root);
             while(pending.Count>0){
@@ -169,24 +203,23 @@ namespace FrameShelf {
             var missingParents=new Dictionary<string,HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach(var p in previous){
                 token.ThrowIfCancellationRequested();if(seen.Contains(p.FilePath))continue;
-                if(File.Exists(p.FilePath)){try{if(IsSameFile(p)) Track(p.FilePath);else MarkMissing(p);}catch(IOException){}catch(UnauthorizedAccessException){}}
-                else {
-                    MarkMissing(p);
+                try {
+                    if (!ReconcileTrackedPath(p) || string.IsNullOrEmpty(p.Identity)) continue;
                     string dir=Path.GetDirectoryName(p.FilePath);
                     HashSet<string> identities;
                     if(!missingParents.TryGetValue(dir,out identities))missingParents[dir]=identities=new HashSet<string>();
-                    if(!string.IsNullOrEmpty(p.Identity))identities.Add(p.Identity);
-                }
+                    identities.Add(p.Identity);
+                } catch (IOException) { retry = true; } catch (UnauthorizedAccessException) { }
             }
             foreach(var group in missingParents){
                 try {
                     foreach(var path in Directory.EnumerateFiles(group.Key)){
                         token.ThrowIfCancellationRequested();
                         if(!Supported(path)||seen.Contains(path))continue;
-                        try { lock(gate) {
+                        try { lock(gate) using(fileLock.Enter()) {
                             using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
                                 var identity=FileKey(f);
-                                if(group.Value.Contains(identity) && db.Run("SELECT 1 FROM photos WHERE identity=? LIMIT 1",identity).Count>0)Track(path);
+                                if(group.Value.Contains(identity)) TrackFile(path, expectedIdentity: identity);
                             }
                         }} catch(IOException){}catch(UnauthorizedAccessException){}
                     }
@@ -194,6 +227,18 @@ namespace FrameShelf {
             }
             return retry;
         }
+
+        bool ReconcileTrackedPath(Photo snapshot) { lock (gate) using (fileLock.Enter()) {
+            var current = ById(snapshot.Id);
+            if (current == null || current.FilePath != snapshot.FilePath || current.Identity != snapshot.Identity) return false;
+            if (IsSameFile(current)) {
+                if (!current.Missing || !string.IsNullOrEmpty(current.Identity))
+                    TrackFile(current.FilePath, expectedIdentity: string.IsNullOrEmpty(current.Identity) ? null : current.Identity);
+                return false;
+            }
+            MarkMissing(current);
+            return true;
+        } }
         static bool IsSameFile(Photo p) {
             try { using(var file=new FileStream(p.FilePath,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
                 return string.IsNullOrEmpty(p.Identity)||FileKey(file)==p.Identity;
@@ -201,7 +246,7 @@ namespace FrameShelf {
         }
         void MarkMissing(Photo p){lock(gate){
             if(p.Missing)return;
-            db.Run("UPDATE photos SET missing=1 WHERE id=? AND path=? AND identity=?",p.Id,p.FilePath,p.Identity);
+            db.Run("UPDATE photos SET missing=1 WHERE id=?",p.Id);
             Changed();
         }}
         public void Relink(Photo p,string path,string confirmedMergeId=null){lock(gate)using(fileLock.Enter()){
@@ -217,7 +262,7 @@ namespace FrameShelf {
                     db.Run("DELETE FROM photos WHERE id=?",existing.Id);
                 }
                 db.Run("UPDATE photos SET path=?,identity='',missing=0,stamp=-1 WHERE id=?",Path.GetFullPath(path),p.Id);
-                Track(path);
+                TrackFile(path, inTransaction: true);
             });Changed();
         }}
         public void ForgetMissing(string id){lock(gate)using(fileLock.Enter()){
@@ -229,7 +274,7 @@ namespace FrameShelf {
             p=RequireOriginal(p);
             string dest=Path.GetFullPath(target);
             if(string.Equals(dest,p.FilePath,StringComparison.OrdinalIgnoreCase))return;
-            if(File.Exists(dest)||ByPath(dest)!=null)throw new IOException("目标中已有同名图片。");
+            if(File.Exists(dest)||ByPath(dest, includeMissing: false)!=null)throw new IOException("目标中已有同名图片。");
             string digest=null;
             if(!string.Equals(Path.GetPathRoot(dest),Path.GetPathRoot(p.FilePath),StringComparison.OrdinalIgnoreCase))
                 digest=Digest(p.FilePath);
@@ -250,7 +295,7 @@ namespace FrameShelf {
                 throw new IOException("图片位置或文件身份已改变，请刷新后重试。");
             return p;
         }
-        void FinishMove(string id,string dest){db.Transaction(delegate{db.Run("UPDATE photos SET path=?,identity='',missing=0,stamp=-1 WHERE id=?",dest,id);Track(dest);db.Run("DELETE FROM pending WHERE id=?",id);});Changed();}
+        void FinishMove(string id,string dest){db.Transaction(delegate{db.Run("UPDATE photos SET path=?,identity='',missing=0,stamp=-1 WHERE id=?",dest,id);TrackFile(dest, inTransaction: true);db.Run("DELETE FROM pending WHERE id=?",id);});Changed();}
         public void Recycle(Photo p){lock(gate)using(fileLock.Enter()){
             p=RequireOriginal(p);
             db.Run("INSERT OR REPLACE INTO pending VALUES(?,?,?)",p.Id,p.FilePath,"");

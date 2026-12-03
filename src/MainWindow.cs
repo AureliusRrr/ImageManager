@@ -24,6 +24,9 @@ namespace FrameShelf {
         readonly Library library;
         readonly Grid shell;
         readonly ListBox gallery, film;
+        readonly TextBox searchBox;
+        readonly ComboBox sortPhotos, filterFiles;
+        readonly DispatcherTimer searchDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
         readonly StackPanel albumNav;
         readonly Grid stage;
         readonly Image full;
@@ -34,6 +37,7 @@ namespace FrameShelf {
         Task<bool> scanTask;
         long displayedRevision;
         string page;
+        List<Photo> pagePhotos = new List<Photo>();
         List<Photo> photos = new List<Photo>();
         List<Photo> sequence = new List<Photo>();
         int position = -1, loadVersion;
@@ -47,13 +51,16 @@ namespace FrameShelf {
             this.defaultBackupFolder = defaultBackupFolder;
             page = library.Pref("page", Recent);
             Imaging.CachePath = Path.Combine(library.Home, "thumbs");
-            Title = "帧集"; Width = 1210; Height = 790; MinWidth = 680; MinHeight = 490;
+            Title = "帧集 · FrameShelf"; Width = 1210; Height = 790; MinWidth = 680; MinHeight = 490;
+            SetResourceReference(BackgroundProperty, "Base");
             UseLayoutRounding = true;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             using (var markup = Assembly.GetExecutingAssembly().GetManifestResourceStream("Shell.xaml"))
                 shell = (Grid)XamlReader.Load(markup);
             Content = shell;
             gallery = Find<ListBox>("Gallery"); film = Find<ListBox>("Film");
+            searchBox = Find<TextBox>("SearchBox"); sortPhotos = Find<ComboBox>("SortPhotos"); filterFiles = Find<ComboBox>("FilterFiles");
+            ConfigureGalleryQuery();
             albumNav = Find<StackPanel>("AlbumNav");
             stage = Find<Grid>("CanvasArea"); full = Find<Image>("FullImage");
             var transform = new TransformGroup();
@@ -97,7 +104,7 @@ namespace FrameShelf {
                 if (gallery.SelectedItems.Count == 0) return;
                 OpenGalleryMenu(gallery, PlacementMode.MousePoint); e.Handled = true;
             };
-            gallery.SelectionChanged += (s, e) => Find<Button>("BatchMenu").IsEnabled = gallery.SelectedItems.Count > 0;
+            gallery.SelectionChanged += (s, e) => UpdateGalleryCount();
             film.SelectionChanged += (s, e) => { if (!settingFilm && film.SelectedIndex >= 0) ShowPhoto(film.SelectedIndex); };
             film.PreviewMouseWheel += (s, e) => {
                 var scroll = Descendant<ScrollViewer>(film);
@@ -113,10 +120,12 @@ namespace FrameShelf {
             stage.SizeChanged += (s, e) => ClampPan();
             PreviewKeyDown += HandleKeys;
             SystemEvents.UserPreferenceChanged += OnThemeChanged;
+            SourceInitialized += (s, e) => Theme.ApplyFrame(this);
             Closed += (s, e) => {
                 closing = true;
                 SystemEvents.UserPreferenceChanged -= OnThemeChanged;
                 StopMonitoring();
+                searchDelay.Stop();
                 updateTimer.Stop();
                 lifetime.Cancel();
                 FinishBackups();
@@ -135,7 +144,11 @@ namespace FrameShelf {
             catch (Exception error) { MessageBox.Show(this, error.Message, "帧集", MessageBoxButton.OK, MessageBoxImage.Warning); }
         }
         void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e) {
-            Dispatcher.BeginInvoke(new Action(() => { if (!closing) Theme.Apply(); }));
+            Dispatcher.BeginInvoke(new Action(() => {
+                if (closing) return;
+                Theme.Apply();
+                Theme.ApplyFrame(this, position >= 0);
+            }));
         }
         static T Descendant<T>(DependencyObject node) where T : DependencyObject {
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) {
@@ -215,12 +228,14 @@ namespace FrameShelf {
 
 
         Window Dialog(string title, UIElement content, double width) {
-            return new Window {
+            var dialog = new Window {
                 Title = title, Owner = this, Width = width, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false, Content = content,
                 Background = Theme.Brush("Base"), Foreground = Theme.Brush("Ink"),
-                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"), FontSize = 14
+                FontFamily = new FontFamily(Theme.Typeface), FontSize = 14
             };
+            dialog.SourceInitialized += (s, e) => Theme.ApplyFrame(dialog);
+            return dialog;
         }
 
         string CurrentAnchor() {
@@ -243,23 +258,14 @@ namespace FrameShelf {
         }
 
         void RefreshGallery(string anchor, bool retainSelection = true) {
-            var selected = retainSelection ? new HashSet<string>(gallery.SelectedItems.Cast<Photo>().Select(p => p.Id)) : new HashSet<string>();
             var albums = library.Albums();
             var album = albums.FirstOrDefault(a => a[0] == page);
             if (page != Recent && page != Favorites && album == null) page = Recent;
             displayedRevision = library.Revision;
-            photos = library.List(page);
-            gallery.ItemsSource = photos;
-            foreach (var p in photos.Where(p => selected.Contains(p.Id))) gallery.SelectedItems.Add(p);
-            Find<Button>("BatchMenu").IsEnabled = gallery.SelectedItems.Count > 0;
+            pagePhotos = library.List(page);
+            ApplyGalleryQuery(anchor, retainSelection);
             Find<TextBlock>("TitleText").Text = album != null ? album[1] : page == Favorites ? "我的收藏" : "最近添加";
-            Find<TextBlock>("CountText").Text = photos.Count + " 张图片" + (page == Recent ? " · 按添加日期排列" : "");
-            var empty = Find<StackPanel>("Empty"); empty.Visibility = photos.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            Find<StackPanel>("EmptyActions").Visibility = page == Recent ? Visibility.Visible : Visibility.Collapsed;
-            Find<TextBlock>("EmptyTitle").Text = page == Recent ? "图库里还没有图片" : "这里还没有收藏的图片";
-            Find<TextBlock>("EmptyHint").Text = page == Recent ? "选择一个图片目录，即可浏览其中的插画和照片。"
-                : page == Favorites ? "在大图中点爱心，或右键收藏缩略图。" : "在缩略图的右键菜单中，可以把图片加入收藏夹。";
-            Theme.Nav(Find<Button>("RecentButton"), "\uE917", "最近添加", page == Recent);
+            Theme.Nav(Find<Button>("RecentButton"), "\uE91B", "最近添加", page == Recent);
             Theme.Nav(Find<Button>("FavoritesButton"), "\uEB51", "我的收藏", page == Favorites);
             Theme.Nav(Find<Button>("SettingsButton"), "\uE713", "图库设置", false);
             albumNav.Children.Clear();
@@ -272,6 +278,56 @@ namespace FrameShelf {
                 AddMenuItem(button.ContextMenu, "删除收藏夹…", () => DeleteAlbum(a));
                 albumNav.Children.Add(button);
             }
+        }
+
+        void ConfigureGalleryQuery() {
+            GallerySort sort;
+            if (!Enum.TryParse(library.Pref("gallerySort"), out sort) || !Enum.IsDefined(typeof(GallerySort), sort)) sort = GallerySort.Newest;
+            sortPhotos.SelectedIndex = (int)sort;
+            sortPhotos.SelectionChanged += (s, e) => ReportErrors(() => {
+                library.SetPref("gallerySort", ((GallerySort)sortPhotos.SelectedIndex).ToString());
+                ApplyGalleryQuery();
+            });
+            filterFiles.SelectionChanged += (s, e) => ApplyGalleryQuery();
+            searchBox.TextChanged += (s, e) => {
+                Find<Button>("ClearSearch").Visibility = searchBox.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                searchDelay.Stop();
+                searchDelay.Start();
+            };
+            searchDelay.Tick += (s, e) => ApplyGalleryQuery();
+            Bind("ClearSearch", () => {
+                searchBox.Clear();
+                ApplyGalleryQuery();
+                searchBox.Focus();
+            });
+            Bind("ResetFilters", () => {
+                searchBox.Clear();
+                if (filterFiles.SelectedIndex != (int)FileAvailability.All) filterFiles.SelectedIndex = (int)FileAvailability.All;
+                else ApplyGalleryQuery();
+                searchBox.Focus();
+            });
+        }
+
+        void ApplyGalleryQuery(string anchor = null, bool retainSelection = true) {
+            searchDelay.Stop();
+            var availability = (FileAvailability)filterFiles.SelectedIndex;
+            bool filtered = !string.IsNullOrWhiteSpace(searchBox.Text) || availability != FileAvailability.All;
+            var result = GalleryQuery.Apply(pagePhotos, searchBox.Text, (GallerySort)sortPhotos.SelectedIndex, availability);
+            if (!ReferenceEquals(gallery.ItemsSource, result)) {
+                var selected = retainSelection ? new HashSet<string>(gallery.SelectedItems.Cast<Photo>().Select(p => p.Id)) : new HashSet<string>();
+                photos = result;
+                gallery.ItemsSource = photos;
+                if (selected.Count > 0)
+                    foreach (var photo in photos.Where(p => selected.Contains(p.Id))) gallery.SelectedItems.Add(photo);
+            }
+            UpdateGalleryCount();
+            Find<StackPanel>("Empty").Visibility = photos.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            Find<StackPanel>("EmptyActions").Visibility = !filtered && page == Recent ? Visibility.Visible : Visibility.Collapsed;
+            Find<Button>("ResetFilters").Visibility = filtered ? Visibility.Visible : Visibility.Collapsed;
+            Find<TextBlock>("EmptyTitle").Text = filtered ? "没有匹配的图片" : page == Recent ? "图库里还没有图片" : "这里还没有收藏的图片";
+            Find<TextBlock>("EmptyHint").Text = filtered ? "试试其他关键词，或调整文件状态。"
+                : page == Recent ? "选择一个图片目录，即可浏览其中的插画和照片。"
+                : page == Favorites ? "在大图中点爱心，或右键收藏缩略图。" : "在缩略图的右键菜单中，可以把图片加入收藏夹。";
 
             var index = photos.FindIndex(p => p.Id == anchor);
             var latest = photos;
@@ -279,6 +335,13 @@ namespace FrameShelf {
                 if (latest != photos) return;
                 Descendant<Tiles>(gallery)?.AlignIndex(Math.Max(0, index));
             }));
+        }
+
+        void UpdateGalleryCount() {
+            int selected = gallery.SelectedItems.Count;
+            Find<Button>("BatchMenu").IsEnabled = selected != 0;
+            string count = photos.Count == pagePhotos.Count ? photos.Count.ToString() : photos.Count + " / " + pagePhotos.Count;
+            Find<TextBlock>("CountText").Text = count + " 张图片" + (selected > 0 ? " · 已选 " + selected + " 张" : "");
         }
     }
 }

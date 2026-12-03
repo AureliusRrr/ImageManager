@@ -1,0 +1,40 @@
+name: Windows build and smoke tests
+
+on:
+  push:
+    branches: [main, 'codex/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build FrameShelf
+        run: .\build.ps1
+      - name: Run gallery and library smoke tests
+        run: |
+          $smoke = .\build.ps1 -SmokeTest
+          $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
+          $env:FRAMESHELF_PREVIEW_DIR = Join-Path $PWD 'out\previews'
+          & $smoke $fixtures (Join-Path $PWD 'prototype\art') --without-webp
+          exit $LASTEXITCODE
+      - name: Upload tested Windows build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FrameShelf-Windows-x64
+          path: out/FrameShelf.exe
+          if-no-files-found: error
+      - name: Upload gallery and viewer previews
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FrameShelf-UI-previews
+          path: out/previews/*.jpg
+          if-no-files-found: error

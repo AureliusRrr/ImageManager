@@ -38,6 +38,7 @@ namespace FrameShelf {
             external = fromExplorer;
             Find<Grid>("ViewerPage").Visibility = Visibility.Visible;
             Find<Grid>("LibraryPage").IsEnabled = false;
+            Theme.ApplyFrame(this, viewer: true);
             settingFilm = true;
             film.ItemsSource = sequence;
             settingFilm = false;
@@ -63,6 +64,7 @@ namespace FrameShelf {
             film.ItemsSource = null;
             Find<Grid>("ViewerPage").Visibility = Visibility.Collapsed;
             Find<Grid>("LibraryPage").IsEnabled = true;
+            Theme.ApplyFrame(this);
             external = false;
             if (!wasExternal) library.SetPref("viewer", "");
             RefreshGallery(CurrentAnchor());
@@ -80,8 +82,8 @@ namespace FrameShelf {
             var heart = Find<Button>("Heart");
             bool saved = Current != null && Current.Favorite;
             heart.Content = saved ? "♥  已收藏" : "♡  收藏";
-            heart.SetResourceReference(BackgroundProperty, saved ? "Tint" : "Surface");
-            heart.SetResourceReference(ForegroundProperty, saved ? "Accent" : "Ink");
+            heart.SetResourceReference(BackgroundProperty, saved ? "ViewerTint" : "ViewerControl");
+            heart.SetResourceReference(ForegroundProperty, saved ? "ViewerAccent" : "ViewerInk");
             heart.IsEnabled = Current != null && !loadingFavorite && (!Current.Missing || Current.Id != null);
         }
 
@@ -112,7 +114,9 @@ namespace FrameShelf {
             int version = ++loadVersion;
             position = index;
             var photo = Current;
-            Find<TextBlock>("ImageName").Text = photo.Name;
+            var imageName = Find<TextBlock>("ImageName");
+            imageName.Text = photo.Name;
+            imageName.ToolTip = photo.FilePath;
             Find<TextBlock>("ImageIndex").Text = (index + 1) + " / " + sequence.Count;
             Find<Button>("Prev").IsEnabled = index > 0;
             Find<Button>("Next").IsEnabled = index < sequence.Count - 1;
@@ -156,6 +160,12 @@ namespace FrameShelf {
                 else if (e.Key == Key.Left) Step(-1);
                 else if (e.Key == Key.Right) Step(1);
                 else return;
+            } else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) {
+                searchBox.Focus();
+                searchBox.SelectAll();
+            } else if (searchBox.IsKeyboardFocusWithin && e.Key == Key.Escape && searchBox.Text.Length > 0) {
+                searchBox.Clear();
+                ApplyGalleryQuery();
             } else if (gallery.IsKeyboardFocusWithin && e.Key == Key.Enter && gallery.SelectedItem is Photo image) {
                 OpenGalleryPhoto(image);
             } else if (gallery.IsKeyboardFocusWithin && (e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))) {
