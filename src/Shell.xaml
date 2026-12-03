@@ -16,7 +16,7 @@
       </ControlTemplate></Setter.Value></Setter>
     </Style>
     <DataTemplate x:Key="PhotoCard">
-      <Grid><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="43"/></Grid.RowDefinitions>
+      <Grid ToolTip="{Binding FilePath}"><Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="43"/></Grid.RowDefinitions>
         <Border CornerRadius="6" Background="{DynamicResource Well}" ClipToBounds="True">
           <Grid><f:Thumb Stretch="UniformToFill"/>
             <Border Visibility="{Binding Favorite,Converter={StaticResource Visible}}" Background="#D9413230" HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="10" Margin="5" Padding="5,2">
@@ -49,23 +49,45 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="AlbumNav"/></ScrollViewer>
       </DockPanel>
     </Border>
-    <Grid Grid.Column="1" Margin="28,24,17,12"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <DockPanel Margin="0,0,10,18"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"><Button x:Name="AddRoot" Content="添加目录"/><Button x:Name="BatchMenu" Content="操作  ▾" Margin="7,0,0,0"/></StackPanel>
+    <Grid Grid.Column="1" Margin="28,24,17,12"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <DockPanel Margin="0,0,10,12"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"><Button x:Name="AddRoot" Content="添加目录"/><Button x:Name="BatchMenu" Content="操作  ▾" Margin="7,0,0,0" IsEnabled="False"/></StackPanel>
         <StackPanel><TextBlock x:Name="TitleText" FontSize="28" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="CountText" Foreground="{DynamicResource Muted}" Margin="1,4,0,0" FontSize="12"/></StackPanel>
       </DockPanel>
-      <ListBox x:Name="Gallery" Grid.Row="1" ItemTemplate="{StaticResource PhotoCard}" ItemContainerStyle="{StaticResource Tile}" SelectionMode="Extended"
+      <Grid Grid.Row="1" Margin="0,0,10,14">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Grid>
+          <TextBox x:Name="SearchBox" Height="33" Padding="9,0,31,0" VerticalContentAlignment="Center" FontSize="13"
+                   Foreground="{DynamicResource Ink}" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}"
+                   AutomationProperties.Name="搜索文件名或路径" ToolTip="搜索文件名或路径 (Ctrl+F)"/>
+          <TextBlock Text="搜索文件名或路径" IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="{DynamicResource Muted}">
+            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/>
+              <Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+            </Style></TextBlock.Style>
+          </TextBlock>
+          <Button x:Name="ClearSearch" HorizontalAlignment="Right" Margin="0,3,3,3" Width="25" Padding="0" Content="×" ToolTip="清除搜索" AutomationProperties.Name="清除搜索" Visibility="Collapsed"/>
+        </Grid>
+        <ComboBox x:Name="SortPhotos" Grid.Column="1" MinWidth="105" Margin="8,0,0,0" Padding="8,4" VerticalContentAlignment="Center" AutomationProperties.Name="排序方式">
+          <ComboBoxItem Content="最新添加"/><ComboBoxItem Content="最早添加"/><ComboBoxItem Content="文件名"/>
+          <ComboBoxItem Content="最近修改"/><ComboBoxItem Content="文件最大"/>
+        </ComboBox>
+        <ComboBox x:Name="FilterFiles" Grid.Column="2" MinWidth="105" Margin="8,0,0,0" Padding="8,4" SelectedIndex="0" VerticalContentAlignment="Center" AutomationProperties.Name="文件状态">
+          <ComboBoxItem Content="全部文件"/><ComboBoxItem Content="原图可用"/><ComboBoxItem Content="缺失原图"/>
+        </ComboBox>
+      </Grid>
+      <ListBox x:Name="Gallery" Grid.Row="2" ItemTemplate="{StaticResource PhotoCard}" ItemContainerStyle="{StaticResource Tile}" SelectionMode="Extended"
                ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True" ScrollViewer.VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="Transparent">
         <ListBox.ItemsPanel><ItemsPanelTemplate><f:Tiles/></ItemsPanelTemplate></ListBox.ItemsPanel>
       </ListBox>
-      <StackPanel x:Name="Empty" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="430" Margin="0,0,0,56">
+      <StackPanel x:Name="Empty" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="430" Margin="0,0,0,56">
         <Border CornerRadius="22" Background="{DynamicResource Tint}" Width="76" Height="76" HorizontalAlignment="Center" Margin="0,0,0,18">
           <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xEB9F;" FontSize="31" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
         <TextBlock x:Name="EmptyTitle" FontSize="22" FontWeight="SemiBold" TextAlignment="Center"/>
         <TextBlock x:Name="EmptyHint" Foreground="{DynamicResource Muted}" Margin="0,8,0,19" TextWrapping="Wrap" TextAlignment="Center"/>
         <StackPanel x:Name="EmptyActions" Orientation="Horizontal" HorizontalAlignment="Center"><Button x:Name="EmptyAdd" Content="选择图片目录" Padding="18,9"/><Button x:Name="EmptyRestore" Content="从备份恢复" Margin="8,0,0,0"/></StackPanel>
+        <Button x:Name="ResetFilters" Content="清除筛选" HorizontalAlignment="Center" Visibility="Collapsed"/>
       </StackPanel>
-      <TextBlock Grid.Row="2" x:Name="Status" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
+      <TextBlock Grid.Row="3" x:Name="Status" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
     </Grid>
   </Grid>
   <Grid x:Name="ViewerPage" Visibility="Collapsed" Background="{DynamicResource Base}">

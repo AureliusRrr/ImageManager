@@ -112,7 +112,9 @@ namespace FrameShelf {
             int version = ++loadVersion;
             position = index;
             var photo = Current;
-            Find<TextBlock>("ImageName").Text = photo.Name;
+            var imageName = Find<TextBlock>("ImageName");
+            imageName.Text = photo.Name;
+            imageName.ToolTip = photo.FilePath;
             Find<TextBlock>("ImageIndex").Text = (index + 1) + " / " + sequence.Count;
             Find<Button>("Prev").IsEnabled = index > 0;
             Find<Button>("Next").IsEnabled = index < sequence.Count - 1;
@@ -156,6 +158,12 @@ namespace FrameShelf {
                 else if (e.Key == Key.Left) Step(-1);
                 else if (e.Key == Key.Right) Step(1);
                 else return;
+            } else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) {
+                searchBox.Focus();
+                searchBox.SelectAll();
+            } else if (searchBox.IsKeyboardFocusWithin && e.Key == Key.Escape && searchBox.Text.Length > 0) {
+                searchBox.Clear();
+                ApplyGalleryQuery();
             } else if (gallery.IsKeyboardFocusWithin && e.Key == Key.Enter && gallery.SelectedItem is Photo image) {
                 OpenGalleryPhoto(image);
             } else if (gallery.IsKeyboardFocusWithin && (e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))) {

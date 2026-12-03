@@ -1,0 +1,29 @@
+# 帧集 FrameShelf
+
+帧集是 Windows 11 x64 上的本地图片管理器，支持 JPEG、PNG 和静态 WebP。添加目录后，帧集会扫描子目录并监测文件变化。原图存放在你选择的位置，图库用 SQLite 保存收藏、收藏夹和浏览位置。
+
+## 浏览与整理
+
+- 在「最近添加」「我的收藏」或收藏夹里按 `Ctrl+F` 搜索。可以用空格组合多个文件名或路径关键词，按 `Esc` 清除输入。
+- 按添加时间、文件名、修改时间或文件大小排序，也可以筛选找不到原图的记录。双击或按 `Enter` 打开选中的图片，大图中的左右箭头沿当前结果切换。
+- 右键缩略图可收藏、移动、复制路径或在资源管理器中显示。原图移动后，可在「缺失原图」筛选中重新定位并保留收藏记录。
+- 在「图库设置」配置备份目录。图库备份包含收藏、添加日期和设置。原图需要用你自己的方式备份。
+
+## 构建和验证
+
+在 Windows 11 x64 上安装 Visual Studio Build Tools 的 MSBuild 组件，从仓库根目录运行 PowerShell。
+
+```powershell
+.\build.ps1
+.\out\FrameShelf.exe
+```
+
+冒烟测试使用临时图库和内置样图，可重复运行。
+
+```powershell
+$smoke = .\build.ps1 -SmokeTest
+$fixtures = Join-Path $env:TEMP ([Guid]::NewGuid().ToString('N'))
+& $smoke $fixtures (Join-Path $PWD 'prototype\art')
+```
+
+Windows Server 运行器可传入 `--without-webp` 跳过系统 WebP 编解码器测试。安装包的构建步骤见 [MSI 打包说明](packaging/README.md)。

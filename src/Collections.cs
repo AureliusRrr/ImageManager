@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -18,7 +20,16 @@ namespace FrameShelf {
             if (selected.Count == 0) return;
             var menu = new ContextMenu { PlacementTarget = owner, Placement = placement };
             var ids = selected.Select(p => p.Id).ToArray();
-            if (selected.Count == 1) AddMenuItem(menu, "打开大图", () => OpenGalleryPhoto(selected[0]));
+            if (selected.Count == 1) {
+                var photo = selected[0];
+                AddMenuItem(menu, "打开大图", () => OpenGalleryPhoto(photo));
+                AddMenuItem(menu, "复制文件路径", () => Clipboard.SetText(photo.FilePath));
+                if (!photo.Missing) AddMenuItem(menu, "在资源管理器中显示", () => {
+                    if (!File.Exists(photo.FilePath)) throw new FileNotFoundException("找不到原文件。", photo.FilePath);
+                    using (Process.Start("explorer.exe", "/select,\"" + photo.FilePath + "\"")) { }
+                });
+                menu.Items.Add(new Separator());
+            }
             bool add = selected.Any(p => !p.Favorite);
             AddMenuItem(menu, add ? "加入收藏" : "取消收藏", () => {
                 library.Favorite(ids, add);

@@ -19,9 +19,11 @@ namespace FrameShelf {
             string demo = Path.GetFullPath(args[1]);
             Directory.CreateDirectory(output);
             string fixtures = Directory.CreateDirectory(Path.Combine(output, "pictures")).FullName;
+            CheckGalleryQuery();
             if(args.Length == 3 && args[2] == "--data-only"){
                 File.Copy(Path.Combine(demo,"study-1.jpg"),Path.Combine(fixtures,"样本-1.jpg"));
                 CheckUpgradeAndRecovery(output,fixtures);
+                CheckPathReuse(output,fixtures);
                 CheckBackup(output,fixtures);
                 CheckReleaseSource(output);
                 return 0;
@@ -34,16 +36,17 @@ namespace FrameShelf {
             var png = new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(Imaging.Decode(Path.Combine(fixtures, "样本-1.jpg"), 160)));
             using (var file = File.Create(Path.Combine(fixtures, "sample.png"))) png.Save(file);
-            var webp = Path.Combine(nested, "sample.webp");
-            File.WriteAllBytes(webp, Convert.FromBase64String("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="));
-            BitmapSource webpBitmap;
-            using (var input = File.OpenRead(webp)) {
-                webpBitmap = BitmapDecoder.Create(input, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
-                Assert(webpBitmap.PixelWidth == 1 && webpBitmap.PixelHeight == 1, "static WebP decoding");
+            CheckThumbnailDimensions(output);
+            bool checkWebp = args.Length != 3 || args[2] != "--without-webp";
+            if (checkWebp) {
+                var webp = Path.Combine(nested, "sample.webp");
+                File.WriteAllBytes(webp, Convert.FromBase64String("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="));
+                Assert(Imaging.Decode(webp, 0).PixelWidth == 1 && Imaging.Decode(webp, 320).PixelHeight == 1, "WebP viewer and thumbnail decoding");
             }
-            Assert(Imaging.Decode(webp, 0).PixelWidth == 1, "viewer WebP decoding");
+            File.Copy(Path.Combine(fixtures, "样本-1.jpg"), Path.Combine(nested, "递归扫描.jpg"));
 
             CheckUpgradeAndRecovery(output,fixtures);
+            CheckPathReuse(output,fixtures);
             CheckBackup(output,fixtures);
             CheckReleaseSource(output);
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -52,7 +55,7 @@ namespace FrameShelf {
             using (var library = new Library(data)) {
                 library.AddRoot(fixtures);
                 library.Scan(System.Threading.CancellationToken.None);
-                Assert(library.List("recent").Count == copy + 2, "initial recursive scan");
+                Assert(library.List("recent").Count == copy + (checkWebp ? 3 : 2), "initial recursive scan");
                 string a = library.AddAlbum("壁纸");
                 string b = library.AddAlbum("绘画参考");
                 string first = library.List("recent")[0].Id;
@@ -112,8 +115,32 @@ namespace FrameShelf {
                 Assert(reopened.Pref("page") == "favorites", "gallery page persists");
                 Assert(reopened.Pref("viewer").Length > 0, "last viewed image persists");
             }
-            Console.WriteLine("Passed: SQLite, PNG/JPEG/WebP, virtualized WPF grid, viewer and switching, favorite, album, external preview and persisted location.");
+            Console.WriteLine("Passed: SQLite, PNG/JPEG" + (checkWebp ? "/WebP" : "") + ", WPF gallery and viewer, albums, external preview and persisted location.");
             return 0;
+        }
+
+        static void CheckGalleryQuery() {
+            var newest = new Photo { FilePath = Path.Combine("旅行", "Sunrise.JPG"), Added = 3, Stamp = 10, Size = 11 };
+            var portrait = new Photo { FilePath = Path.Combine("旅行", "Portrait.jpg"), Added = 2, Stamp = 20, Size = 30, Missing = true };
+            var oldest = new Photo { FilePath = Path.Combine("参考", "Archive.png"), Added = 1, Stamp = 30, Size = 20 };
+            var photos = new List<Photo> { newest, portrait, oldest };
+            Assert(GalleryQuery.Apply(photos, "  .jpg  旅行\t", GallerySort.Name, FileAvailability.All).SequenceEqual(new[] { portrait, newest }),
+                "gallery search combines folder and file terms independently of case and sorts by name");
+            Assert(GalleryQuery.Apply(photos, "", GallerySort.Oldest, FileAvailability.Available).SequenceEqual(new[] { oldest, newest }), "gallery filters available files before sorting");
+            Assert(GalleryQuery.Apply(photos, "", GallerySort.Largest, FileAvailability.Missing).Single() == portrait, "gallery finds missing originals");
+            Assert(GalleryQuery.Apply(photos, "", GallerySort.Largest, FileAvailability.All).SequenceEqual(new[] { portrait, oldest, newest }), "gallery sorts by length");
+            Assert(GalleryQuery.Apply(photos, "", GallerySort.Modified, FileAvailability.All).SequenceEqual(new[] { oldest, portrait, newest }), "gallery sorts by modification date");
+        }
+
+        static void CheckThumbnailDimensions(string output) {
+            var path = Path.Combine(output, "portrait.png");
+            var tall = BitmapSource.Create(80, 1280, 96, 96, PixelFormats.Gray8, null, new byte[80 * 1280], 80);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(tall));
+            using (var stream = File.Create(path)) encoder.Save(stream);
+            var thumb = Imaging.Decode(path, 320);
+            Assert(thumb.PixelHeight == 320 && thumb.PixelWidth == 20, "portrait thumbnail constrains its long edge and keeps aspect ratio");
+            Assert(Imaging.Decode(path, 0).PixelHeight == 1280, "large viewer decodes the original resolution");
         }
 
         static void CheckReleaseSource(string output){
@@ -249,6 +276,44 @@ namespace FrameShelf {
             }
         }
 
+        static void CheckPathReuse(string output, string fixtureRoot) {
+            string directory = Directory.CreateDirectory(Path.Combine(output, "path-reuse")).FullName;
+            string path = Path.Combine(directory, "photo.jpg");
+            string renamed = Path.Combine(directory, "renamed.jpg");
+            string source = Path.Combine(fixtureRoot, "样本-1.jpg");
+            File.Copy(source, path);
+            using (var lib = new Library(Path.Combine(output, "path-reuse-library"))) {
+                var original = lib.Track(path);
+                var album = lib.AddAlbum("文件身份");
+                lib.Group(album, new[] { original.Id }, true);
+                File.Move(path, renamed);
+                File.Copy(source, path);
+
+                using (var db = new Database(Path.Combine(lib.Home, "library.sqlite"))) {
+                    db.Run("CREATE TRIGGER reject_replacement BEFORE INSERT ON photos BEGIN SELECT RAISE(ABORT,'test write failure'); END");
+                    bool failed = false;
+                    try { lib.Track(path); }
+                    catch (IOException) { failed = true; }
+                    Assert(failed && !lib.ById(original.Id).Missing, "failed insert rolls back retiring the original record");
+                    db.Run("DROP TRIGGER reject_replacement");
+                }
+
+                lib.Scan(System.Threading.CancellationToken.None);
+                var recovered = lib.List(album).Single();
+                Assert(recovered.Id == original.Id && recovered.FilePath == renamed && recovered.Favorite && recovered.Added == original.Added,
+                    "rename is found outside scan roots even when the former path was reused");
+                Assert(lib.ByPath(path) == null, "an unrelated replacement outside scan roots is not imported");
+
+                var replacement = lib.Track(path);
+                File.Delete(path);
+                lib.Scan(System.Threading.CancellationToken.None);
+                Assert(lib.ById(replacement.Id).Missing, "the removed replacement remains as a missing record");
+                lib.Move(recovered, path);
+                Assert(lib.ByPath(path).Id == original.Id && lib.ById(replacement.Id).Missing && lib.List(album).Single().Favorite,
+                    "a managed move can reuse a path held only by a missing record");
+            }
+        }
+
         static async Task CheckSync(MainWindow w, Library lib,string root,string output) {
             var gallery=(ListBox)((Grid)w.Content).FindName("Gallery");
             string source=Path.Combine(root,"样本-1.jpg");
@@ -289,6 +354,11 @@ namespace FrameShelf {
             File.Move(next,unknown);
             await WaitFor(()=>lib.ById(pic.Id).Missing,"missing original stays indexed");
             Assert(lib.List(group).Single().Id==pic.Id,"missing original retains album");
+            var filter = (ComboBox)((Grid)w.Content).FindName("FilterFiles");
+            filter.SelectedIndex = (int)FileAvailability.Missing;
+            await WaitFor(() => gallery.Items.OfType<Photo>().Any(p => p.Id == pic.Id), "missing filter finds the missing original");
+            Assert(gallery.Items.Cast<Photo>().All(p => p.Missing), "missing filter excludes available originals");
+            filter.SelectedIndex = (int)FileAvailability.All;
             lib.Relink(lib.ById(pic.Id),unknown);
             Assert(lib.ByPath(unknown).Id==pic.Id && !lib.ById(pic.Id).Missing,"manual relocation preserves original record");
             lib.Recycle(lib.ById(pic.Id));
@@ -306,10 +376,26 @@ namespace FrameShelf {
             var panel = Descendant<Tiles>(gallery);
             Assert(VisualTreeHelper.GetChildrenCount(panel) < gallery.Items.Count, "gallery realizes only visible tiles");
             await WaitFor(() => Descendant<Thumb>(gallery)?.Source != null, "thumbnail loads");
+            int total = gallery.Items.Count;
+            var search = (TextBox)shell.FindName("SearchBox");
+            search.Text = "pictures SAMPLE.PNG";
+            await WaitFor(() => gallery.Items.Count == 1 && ((Photo)gallery.Items[0]).Name == "sample.png", "gallery search matches folder and file name");
+            gallery.SelectedIndex = 0;
+            var full = (Image)shell.FindName("FullImage");
+            Press(gallery, Key.Enter);
+            await WaitFor(() => full.Source != null, "search result opens in the viewer");
+            Assert(((ListBox)shell.FindName("Film")).Items.Count == 1, "viewer follows the filtered gallery sequence");
+            Press(gallery, Key.Escape);
+            Click((Button)shell.FindName("ClearSearch"));
+            await WaitFor(() => gallery.Items.Count == total, "clearing search restores the view");
+            var sort = (ComboBox)shell.FindName("SortPhotos");
+            sort.SelectedIndex = (int)GallerySort.Largest;
+            var sizes = gallery.Items.Cast<Photo>().Select(p => p.Size).ToArray();
+            Assert(sizes.SequenceEqual(sizes.OrderByDescending(size => size)) && library.Pref("gallerySort") == "Largest", "gallery applies and saves the chosen sort");
+            sort.SelectedIndex = (int)GallerySort.Newest;
             gallery.SelectedIndex = 1;
             var photo = (Photo)gallery.SelectedItem;
             Press(gallery, Key.Enter);
-            var full = (Image)shell.FindName("FullImage");
             await WaitFor(() => full.Source != null, "large image loads");
             Assert(((TextBlock)shell.FindName("ImageName")).Text == photo.Name, "the selected photo opens");
             var heart = (Button)shell.FindName("Heart");
