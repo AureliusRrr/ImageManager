@@ -29,10 +29,9 @@ namespace FrameShelf {
                 return 0;
             }
             string nested = Directory.CreateDirectory(Path.Combine(fixtures, "子目录")).FullName;
-            int copy = 0;
             var samples = Directory.GetFiles(demo, "*.jpg");
-            for (int i = 0; i < 9; i++)
-                foreach (var file in samples) File.Copy(file, Path.Combine(fixtures, "样本-" + (++copy) + ".jpg"));
+            var names = Enumerable.Range(1, samples.Length * 9).Select(i => "样本-" + i + ".jpg").OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray();
+            for (int i = 0; i < names.Length; i++) File.Copy(samples[i % samples.Length], Path.Combine(fixtures, names[i]));
             var png = new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(Imaging.Decode(Path.Combine(demo, "study-3.jpg"), 160)));
             using (var file = File.Create(Path.Combine(fixtures, "sample.png"))) png.Save(file);
@@ -55,7 +54,7 @@ namespace FrameShelf {
             using (var library = new Library(data)) {
                 library.AddRoot(fixtures);
                 library.Scan(System.Threading.CancellationToken.None);
-                Assert(library.List("recent").Count == copy + (checkWebp ? 3 : 2), "initial recursive scan");
+                Assert(library.List("recent").Count == names.Length + (checkWebp ? 3 : 2), "initial recursive scan");
                 string a = library.AddAlbum("壁纸");
                 string b = library.AddAlbum("绘画参考");
                 string first = library.List("recent")[0].Id;
@@ -390,6 +389,10 @@ namespace FrameShelf {
             Click((Button)shell.FindName("ClearSearch"));
             await WaitFor(() => gallery.Items.Count == total, "clearing search restores the view");
             var sort = (ComboBox)shell.FindName("SortPhotos");
+            sort.IsDropDownOpen = true;
+            var popup = (System.Windows.Controls.Primitives.Popup)sort.Template.FindName("PART_Popup", sort);
+            await WaitFor(() => popup.IsOpen && popup.Child.IsVisible, "sorting dropdown opens with the themed template");
+            sort.IsDropDownOpen = false;
             sort.SelectedIndex = (int)GallerySort.Largest;
             var sizes = gallery.Items.Cast<Photo>().Select(p => p.Size).ToArray();
             Assert(sizes.SequenceEqual(sizes.OrderByDescending(size => size)) && library.Pref("gallerySort") == "Largest", "gallery applies and saves the chosen sort");

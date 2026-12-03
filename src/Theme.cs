@@ -37,6 +37,9 @@ namespace FrameShelf {
             Set(resources, "StatusInk", "#1C6C66", "#5ABDAC");
             Set(resources, "WarningInk", "#904310", "#FED3AF");
             Set(resources, "WarningSurface", "#FFE7CE", "#48200D");
+            Set(resources, "ScrollTrack", "#F2F0E5", "#1C1B1A");
+            Set(resources, "ScrollThumb", "#B7B5AC", "#575653");
+            Set(resources, "ScrollThumbHover", "#878580", "#878580");
 
             Set(resources, "ViewerBase", "#100F0F");
             Set(resources, "ViewerSurface", "#1C1B1A");
