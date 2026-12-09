@@ -96,6 +96,8 @@ foreach ($ext in 'png','jpg','jpeg','webp') {
 }
 Table Registry 'Registry|Root|Key|Name|Value|Component_' 's72|i2|l255|L255|L0|s72' 'Registry' $reg
 # Remember the chosen folder for major upgrades and maintenance, without overriding an explicit INSTALLDIR.
+# AppSearch queries Signature even for raw registry values, which must not have a signature row.
+Table Signature 'Signature|FileName|MinVersion|MaxVersion|MinSize|MaxSize|MinDate|MaxDate|Languages' 's72|s255|S20|S20|I4|I4|I4|I4|S255' 'Signature' @()
 Table RegLocator 'Signature_|Root|Key|Name|Type' 's72|i2|s255|S255|I2' 'Signature_' @("PriorInstall|1|$install|InstallPath|18")
 Table AppSearch 'Property|Signature_' 's72|s72' 'Property|Signature_' @('PRIORINSTALLDIR|PriorInstall')
 Table CustomAction 'Action|Type|Source|Target' 's72|i2|S72|L255' 'Action' @('RememberInstallDir|51|INSTALLDIR|[PRIORINSTALLDIR]')
