@@ -98,9 +98,9 @@ namespace FrameShelf {
                                 Assert(strip.Items.Count == 2 && imageName.Text == Path.GetFileName(externalPath),
                                     "external scan excludes other file types and keeps the requested image selected");
                                 Click(nextPhoto);
-                                Assert(imageName.Text == Path.GetFileName(neighbor), "next opens the neighboring image");
+                                await WaitFor(() => imageName.Text == Path.GetFileName(neighbor), "next opens the neighboring image");
                                 Click((Button)shell.FindName("Prev"));
-                                Assert(imageName.Text == Path.GetFileName(externalPath), "previous returns to the requested image");
+                                await WaitFor(() => imageName.Text == Path.GetFileName(externalPath), "previous returns to the requested image");
                                 Assert(library.ByPath(externalPath) == null, "external preview is not indexed");
                                 Click((Button)shell.FindName("Heart"));
                                 await WaitFor(() => library.ByPath(externalPath)?.Favorite == true && ((Button)shell.FindName("Heart")).IsEnabled, "external favorite is added");
