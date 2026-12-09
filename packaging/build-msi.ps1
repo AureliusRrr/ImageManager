@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([version]$ReleaseVersion = '1.1.3', [string]$ReleaseDirectory)
+param([version]$ReleaseVersion = '1.1.4', [string]$ReleaseDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 if (!$ReleaseDirectory) { $ReleaseDirectory = Join-Path $root 'out\release' }

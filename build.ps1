@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$Compiler, [switch]$SmokeTest, [version]$ReleaseVersion = '1.1.3', [string]$OutputDirectory)
+param([string]$Compiler, [switch]$SmokeTest, [version]$ReleaseVersion = '1.1.4', [string]$OutputDirectory)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
