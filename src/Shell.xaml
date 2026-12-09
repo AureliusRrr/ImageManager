@@ -115,7 +115,7 @@
       </DockPanel>
     </Border>
 
-    <Grid Grid.Column="1" Margin="24,17,13,10">
+    <Grid Grid.Column="1" Margin="24,18,12,12">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Grid Margin="0,0,14,0">
         <Grid.ColumnDefinitions>
@@ -162,10 +162,10 @@
         </Button>
       </Grid>
 
-      <Grid Grid.Row="1" Margin="0,29,14,17">
+      <Grid Grid.Row="1" Margin="0,23,14,15">
         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel>
-          <TextBlock x:Name="TitleText" FontSize="31" FontFamily="Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI"
+          <TextBlock x:Name="TitleText" FontSize="29" FontFamily="Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI"
                      FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
           <TextBlock x:Name="CountText" Foreground="{DynamicResource Muted}" Margin="1,4,0,0" FontSize="12" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
@@ -215,7 +215,7 @@
       <SolidColorBrush x:Key="ScrollTrack" Color="#1C1B1A"/>
       <SolidColorBrush x:Key="ScrollThumb" Color="#575653"/>
     </Grid.Resources>
-    <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition/><RowDefinition Height="84"/></Grid.RowDefinitions>
+    <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource ViewerEdge}" Background="{DynamicResource ViewerSurface}" Padding="16,8">
       <DockPanel>
         <Button x:Name="Back" DockPanel.Dock="Left" Style="{StaticResource ViewerButton}" Margin="0,0,15,0"
@@ -244,7 +244,7 @@
       <Button x:Name="Prev" Style="{StaticResource FloatingViewerButton}" Padding="0" Width="40" Height="40" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14" ToolTip="上一张 (←)" AutomationProperties.Name="上一张"><Viewbox Width="20" Height="20" VerticalAlignment="Center"><Canvas Width="20" Height="20"><Path Data="M12,4.5 L6.5,10 L12,15.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Button>
       <Button x:Name="Next" Style="{StaticResource FloatingViewerButton}" Padding="0" Width="40" Height="40" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14" ToolTip="下一张 (→)" AutomationProperties.Name="下一张"><Viewbox Width="20" Height="20" VerticalAlignment="Center"><Canvas Width="20" Height="20"><Path Data="M8,4.5 L13.5,10 L8,15.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Button>
     </Grid>
-    <ListBox x:Name="Film" Grid.Row="2" Background="{DynamicResource ViewerSurface}" BorderBrush="{DynamicResource ViewerEdge}"
+    <ListBox x:Name="Film" Grid.Row="2" Height="84" Background="{DynamicResource ViewerSurface}" BorderBrush="{DynamicResource ViewerEdge}"
              BorderThickness="0,1,0,0" Padding="10,5" ItemTemplate="{StaticResource FilmCard}" ItemContainerStyle="{StaticResource FilmItem}"
              ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
              VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="底部缩略图">
