@@ -21,11 +21,11 @@
         <ControlTemplate TargetType="Button">
           <Grid>
             <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
             </Border>
-            <Border x:Name="FocusRing" IsHitTestVisible="False" BorderThickness="2" CornerRadius="7"/>
+            <Border x:Name="FocusRing" IsHitTestVisible="False" BorderThickness="2" CornerRadius="10"/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
@@ -62,7 +62,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="Button">
           <Grid>
-            <Border x:Name="Fill" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+            <Border x:Name="Fill" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
               <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
             </Border>
@@ -106,7 +106,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
-          <Border x:Name="Chrome" CornerRadius="7" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"
+          <Border x:Name="Chrome" CornerRadius="10" Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
@@ -114,6 +114,27 @@
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource ViewerHover}"/></Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource ViewerAccent}"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.75"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.34"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Translucent, softly edged viewer controls, without costly continuous blur or shader work. -->
+  <Style x:Key="FloatingViewerButton" TargetType="Button" BasedOn="{StaticResource ViewerButton}">
+    <Setter Property="Background" Value="{DynamicResource ViewerGlass}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource ViewerGlassEdge}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Chrome" CornerRadius="20" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource ViewerHover}"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource ViewerAccent}"/><Setter TargetName="Chrome" Property="BorderThickness" Value="2"/></Trigger>
             <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.75"/></Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.34"/></Trigger>
           </ControlTemplate.Triggers>
@@ -134,7 +155,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="TextBox">
-          <Border x:Name="Chrome" CornerRadius="7" Background="{TemplateBinding Background}"
+          <Border x:Name="Chrome" CornerRadius="10" Background="{TemplateBinding Background}"
                   BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}">
             <ScrollViewer x:Name="PART_ContentHost" Padding="{TemplateBinding Padding}" Focusable="False"/>
           </Border>
@@ -189,7 +210,7 @@
               </ToggleButton.Template>
             </ToggleButton>
             <Border x:Name="Chrome" IsHitTestVisible="False" Background="{TemplateBinding Background}"
-                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="7" Padding="10,0">
+                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10,0">
               <DockPanel>
                 <Path DockPanel.Dock="Right" Stroke="{DynamicResource Muted}" StrokeThickness="1.4" Data="M0,0 L4,4 8,0"
                       VerticalAlignment="Center" Margin="10,0,0,0"/>
@@ -199,7 +220,7 @@
             </Border>
             <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}">
               <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
-                      Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="7" Padding="4" Margin="0,4,0,0">
+                      Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="10" Padding="4" Margin="0,4,0,0">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="True">
                   <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
                 </ScrollViewer>

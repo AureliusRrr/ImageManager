@@ -41,6 +41,9 @@ namespace FrameShelf {
             Set(resources, "ScrollThumb", "#B7B5AC", "#575653");
             Set(resources, "ScrollThumbHover", "#878580", "#878580");
 
+            Set(resources, "FavoriteBadge", "#A44331", "#A44331");
+            Set(resources, "ViewerGlass", "#D92A2928");
+            Set(resources, "ViewerGlassEdge", "#A67B7771");
             Set(resources, "ViewerBase", "#100F0F");
             Set(resources, "ViewerSurface", "#1C1B1A");
             Set(resources, "ViewerControl", "#282726");

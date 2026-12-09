@@ -36,6 +36,8 @@ namespace FrameShelf {
             png.Frames.Add(BitmapFrame.Create(Imaging.Decode(Path.Combine(demo, "study-3.jpg"), 160)));
             using (var file = File.Create(Path.Combine(fixtures, "sample.png"))) png.Save(file);
             CheckThumbnailDimensions(output);
+            CheckThumbnailCache(output);
+            CheckFavoritePreservesWorkflow(output);
             bool checkWebp = args.Length != 3 || args[2] != "--without-webp";
             if (checkWebp) {
                 var webp = Path.Combine(nested, "sample.webp");
@@ -51,6 +53,9 @@ namespace FrameShelf {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             Theme.Apply(); Theme.Styles();
             string data = Path.Combine(output, "data");
+            string externalPath = Path.Combine(output, "external-workflow.png");
+            File.WriteAllBytes(externalPath, Convert.FromBase64String(WorkflowPng));
+            byte[] externalHash = Sha256(externalPath);
             using (var library = new Library(data)) {
                 library.AddRoot(fixtures);
                 library.Scan(System.Threading.CancellationToken.None);
@@ -74,8 +79,6 @@ namespace FrameShelf {
                             recovered.Restore(autoBackup);
                             Assert(recovered.Pref("page")=="favorites" && recovered.Pref("viewer").Length>0,"exit backup contains final viewing location");
                         }
-                        var externalPath = Path.Combine(output, "external.jpg");
-                        File.Copy(Directory.GetFiles(demo, "*.jpg").First(), externalPath);
                         var external = new MainWindow(library, externalPath) { ShowInTaskbar = false, ShowActivated = false };
                         external.Loaded += async (s, evt) => {
                             try {
@@ -110,7 +113,11 @@ namespace FrameShelf {
                 if (result != 0) return result;
             }
             using (var reopened = new Library(data)) {
-                Assert(reopened.List("favorites").Count == 3, "favorites persist");
+                var favorites = reopened.List("favorites");
+                Assert(favorites.Count == 3, "favorites persist");
+                Assert(favorites.Any(photo => string.Equals(photo.FilePath, externalPath, StringComparison.OrdinalIgnoreCase)),
+                    "the external workflow PNG is still favorited after clicking the viewer heart and reopening the library");
+                Assert(externalHash.SequenceEqual(Sha256(externalPath)), "the viewer heart does not rewrite the PNG or its embedded workflow");
                 Assert(reopened.Pref("page") == "favorites", "gallery page persists");
                 Assert(reopened.Pref("viewer").Length > 0, "last viewed image persists");
             }
@@ -140,6 +147,61 @@ namespace FrameShelf {
             var thumb = Imaging.Decode(path, 320);
             Assert(thumb.PixelHeight == 320 && thumb.PixelWidth == 20, "portrait thumbnail constrains its long edge and keeps aspect ratio");
             Assert(Imaging.Decode(path, 0).PixelHeight == 1280, "large viewer decodes the original resolution");
+        }
+
+        static void CheckThumbnailCache(string output) {
+            string root = Directory.CreateDirectory(Path.Combine(output, "thumbnail-cache")).FullName;
+            string original = Path.Combine(output, "portrait.png");
+            string id = Guid.NewGuid().ToString("N");
+            var photo = Photo.Temporary(original);
+            photo.Id = id;
+            photo.Stamp = 1;
+            string legacy = Path.Combine(root, id + "-1.png");
+            File.Copy(original, legacy);
+            var token = System.Threading.CancellationToken.None;
+            photo.Missing = true;
+            Assert(Imaging.LoadThumbnail(photo, root, token).GetAwaiter().GetResult()?.PixelHeight == 320,
+                "a missing image keeps its legacy cached preview");
+            photo.Missing = false;
+            var first = Imaging.LoadThumbnail(photo, root, token).GetAwaiter().GetResult();
+            string directory = Path.Combine(root, id);
+            string old = Directory.GetFiles(directory, "1-*.png").Single();
+            Assert(first.PixelHeight == 320 && !File.Exists(legacy), "thumbnail upgrades into its own directory");
+            photo.Stamp = 2;
+            var next = Imaging.LoadThumbnail(photo, root, token).GetAwaiter().GetResult();
+            string current = Directory.GetFiles(directory, "2-*.png").Single();
+            Assert(next.PixelHeight == 320 && File.Exists(current) && !File.Exists(old), "updated thumbnails remove older versions");
+            photo.Stamp = 1;
+            Imaging.LoadThumbnail(photo, root, token).GetAwaiter().GetResult();
+            Assert(File.Exists(current), "an older queued decode cannot remove a newer thumbnail");
+        }
+
+        // 1x1 PNG with a ComfyUI-style workflow tEXt chunk and valid PNG CRCs.
+        const string WorkflowPng = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAALnRFWHR3b3JrZmxvdwB7Im5vZGVzIjpbXSwibGlua3MiOltdLCJ2ZXJzaW9uIjowLjR950QdDAAAAAxJREFUeJxj+M/AAAADAQEAyf6S7wAAAABJRU5ErkJggg==";
+
+        static byte[] Sha256(string path) {
+            using (var stream = File.OpenRead(path))
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return sha.ComputeHash(stream);
+        }
+
+        static void CheckFavoritePreservesWorkflow(string output) {
+            string original = Path.Combine(output, "workflow.png");
+            File.WriteAllBytes(original, Convert.FromBase64String(WorkflowPng));
+            byte[] before = Sha256(original);
+            string data = Path.Combine(output, "workflow-library");
+            string id;
+            using (var library = new Library(data)) {
+                var photo = library.SetFavorite(Photo.Temporary(original), true);
+                id = photo.Id;
+                Assert(photo.Favorite, "external workflow PNG can be favorited");
+                Imaging.LoadThumbnail(photo, Path.Combine(data, "thumbs"), System.Threading.CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
+            using (var library = new Library(data))
+                Assert(library.List("favorites").Single().Id == id, "workflow PNG favorite persists after reopening");
+            Assert(before.SequenceEqual(Sha256(original)),
+                "favoriting and generating a thumbnail preserve the PNG byte for byte, including its workflow");
         }
 
         static void CheckReleaseSource(string output){
@@ -388,6 +450,12 @@ namespace FrameShelf {
             Press(gallery, Key.Escape);
             Click((Button)shell.FindName("ClearSearch"));
             await WaitFor(() => gallery.Items.Count == total, "clearing search restores the view");
+            var density = (ComboBox)shell.FindName("Density");
+            density.SelectedIndex = 0;
+            Assert(Tiles.GetTileWidth(gallery) == 140 && library.Pref("galleryDensity") == "0", "compact thumbnail density applies and persists");
+            density.SelectedIndex = 2;
+            Assert(Tiles.GetTileWidth(gallery) == 265 && library.Pref("galleryDensity") == "2", "spacious thumbnail density applies and persists");
+            density.SelectedIndex = 1;
             var sort = (ComboBox)shell.FindName("SortPhotos");
             sort.IsDropDownOpen = true;
             var popup = (System.Windows.Controls.Primitives.Popup)sort.Template.FindName("PART_Popup", sort);

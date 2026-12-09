@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Globalization;
+using System.Windows;
 using System.Windows.Media.Imaging;
 using System.Windows.Controls;
 using System.Threading;
@@ -7,7 +9,6 @@ using System.Threading.Tasks;
 
 namespace FrameShelf {
     internal static class Imaging {
-        public static string CachePath;
         static readonly SemaphoreSlim workers=new SemaphoreSlim(3);
         public static BitmapSource Decode(string path, int maxEdge) {
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
@@ -26,37 +27,80 @@ namespace FrameShelf {
                 return img;
             }
         }
-        static BitmapSource Thumbnail(Photo p){
-            if(p.Id==null)return Decode(p.FilePath,300);
-            string prefix=Path.Combine(CachePath,p.Id);
-            string cache=prefix+"-"+p.Stamp+".png";
-            if(File.Exists(cache)){try{return Decode(cache,320);}catch(IOException){}catch(NotSupportedException){}catch(System.IO.FileFormatException){}}
-            if(p.Missing)return null;
-            BitmapSource img=Decode(p.FilePath,320);
-            string temp=cache+"."+Guid.NewGuid().ToString("N")+".tmp";
-            try{
-                Directory.CreateDirectory(CachePath);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(img));
-                using(var s=File.Create(temp))encoder.Save(s);
-                if(File.Exists(cache))File.Replace(temp,cache,null);else File.Move(temp,cache);
-                foreach(string old in Directory.GetFiles(CachePath,p.Id+"-*.png"))
-                    if(!string.Equals(old,cache,StringComparison.OrdinalIgnoreCase))File.Delete(old);
-            }catch(IOException){}catch(UnauthorizedAccessException){}finally{try{if(File.Exists(temp))File.Delete(temp);}catch(IOException){}}
-            return img;
+        static BitmapSource ReadCachedThumbnail(string path) {
+            try { return File.Exists(path) ? Decode(path, 320) : null; }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            catch (NotSupportedException) { return null; }
+            catch (FileFormatException) { return null; }
         }
-        public static async Task<BitmapSource> LoadThumbnail(Photo p,CancellationToken token){
+
+        static BitmapSource Thumbnail(Photo photo, string cacheRoot, CancellationToken token) {
+            if (photo.Id == null || string.IsNullOrEmpty(cacheRoot)) return Decode(photo.FilePath, 320);
+
+            // A miss must not enumerate the entire thumbnail cache for a large library.
+            string directory = Path.Combine(cacheRoot, photo.Id);
+            string stamp = photo.Stamp.ToString(CultureInfo.InvariantCulture);
+            string size = photo.Size.ToString(CultureInfo.InvariantCulture);
+            string cache = Path.Combine(directory, stamp + "-" + size + ".png");
+            var cached = ReadCachedThumbnail(cache);
+            if (cached != null) return cached;
+            // The legacy name does not include size. Use it only to preserve previews
+            // of missing originals; available originals upgrade once on demand.
+            if (photo.Missing) return ReadCachedThumbnail(Path.Combine(cacheRoot, photo.Id + "-" + stamp + ".png"));
+
+            token.ThrowIfCancellationRequested();
+            BitmapSource decoded = Decode(photo.FilePath, 320);
+            token.ThrowIfCancellationRequested();
+            string temp = cache + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try {
+                Directory.CreateDirectory(directory);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(decoded));
+                using (var stream = File.Create(temp)) encoder.Save(stream);
+                token.ThrowIfCancellationRequested();
+                if (File.Exists(cache)) File.Replace(temp, cache, null);
+                else File.Move(temp, cache);
+
+                // A newer decode can complete before an older one. Never delete a
+                // later version while saving the thumbnail of an older snapshot.
+                foreach (string previous in Directory.EnumerateFiles(directory, "*.png")) {
+                    if (string.Equals(previous, cache, StringComparison.OrdinalIgnoreCase)) continue;
+                    string name = Path.GetFileNameWithoutExtension(previous);
+                    int separator = name.IndexOf('-');
+                    long previousStamp;
+                    if (separator > 0 && long.TryParse(name.Substring(0, separator), NumberStyles.None,
+                        CultureInfo.InvariantCulture, out previousStamp) && previousStamp < photo.Stamp)
+                        File.Delete(previous);
+                }
+                File.Delete(Path.Combine(cacheRoot, photo.Id + "-" + stamp + ".png"));
+            } catch (IOException) { }
+              catch (UnauthorizedAccessException) { }
+            finally {
+                try { File.Delete(temp); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            return decoded;
+        }
+
+        public static async Task<BitmapSource> LoadThumbnail(Photo photo, string cacheRoot, CancellationToken token) {
             await workers.WaitAsync(token).ConfigureAwait(false);
-            try{return await Task.Run(()=>{token.ThrowIfCancellationRequested();return Thumbnail(p);},token).ConfigureAwait(false);}
-            finally{workers.Release();}
+            try { return await Task.Run(() => Thumbnail(photo, cacheRoot, token), token).ConfigureAwait(false); }
+            finally { workers.Release(); }
         }
     }
     public sealed class Thumb : Image {
+        internal static readonly DependencyProperty CacheRootProperty = DependencyProperty.RegisterAttached(
+            "CacheRoot", typeof(string), typeof(Thumb), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
+
         CancellationTokenSource loading;
         public Thumb(){Loaded+=(s,e)=>Load();DataContextChanged+=(s,e)=>Load();Unloaded+=(s,e)=>Stop();}
         void Stop(){if(loading!=null){loading.Cancel();loading=null;}Source=null;ClearValue(ToolTipProperty);}
         async void Load(){
             Stop();Photo p=DataContext as Photo;if(!IsLoaded||p==null)return;
             var cancel=new CancellationTokenSource();loading=cancel;
-            try{var image=await Imaging.LoadThumbnail(p,cancel.Token);if(!cancel.IsCancellationRequested)Source=image;}
+            try{var image=await Imaging.LoadThumbnail(p,(string)GetValue(CacheRootProperty),cancel.Token);if(!cancel.IsCancellationRequested)Source=image;}
             catch(OperationCanceledException){}catch(Exception){if(!cancel.IsCancellationRequested)ToolTip="预览不可用 · "+p.Name;}
             finally{if(loading==cancel)loading=null;cancel.Dispose();}
         }

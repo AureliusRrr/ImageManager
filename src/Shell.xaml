@@ -12,9 +12,9 @@
         <Setter.Value>
           <ControlTemplate TargetType="ListBoxItem">
             <Grid Margin="0,0,14,16">
-              <Border x:Name="Surface" CornerRadius="5" Background="Transparent"/>
+              <Border x:Name="Surface" CornerRadius="10" Background="Transparent"/>
               <ContentPresenter/>
-              <Border x:Name="Outline" IsHitTestVisible="False" CornerRadius="5" BorderThickness="1"/>
+              <Border x:Name="Outline" IsHitTestVisible="False" CornerRadius="10" BorderThickness="1"/>
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
@@ -41,7 +41,7 @@
           <TextBlock Text="&#xEB9F;" FontFamily="{StaticResource IconFont}" FontSize="20" Foreground="{DynamicResource Muted}"
                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
           <f:Thumb Stretch="UniformToFill"/>
-          <Border Visibility="{Binding Favorite,Converter={StaticResource Visible}}" Background="#5E409D"
+          <Border Visibility="{Binding Favorite,Converter={StaticResource Visible}}" Background="{DynamicResource FavoriteBadge}"
                   HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="11" Margin="8" Width="23" Height="23">
             <TextBlock Text="&#xEB52;" FontFamily="{StaticResource IconFont}" FontSize="11" Foreground="#FFFCF0"
                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -87,8 +87,8 @@
   </Grid.Resources>
 
   <Grid x:Name="LibraryPage">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="196"/><ColumnDefinition/></Grid.ColumnDefinitions>
-    <Border Background="{DynamicResource Side}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,1,0" Padding="13,18,13,14">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="184"/><ColumnDefinition/></Grid.ColumnDefinitions>
+    <Border Background="{DynamicResource Side}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,1,0" Padding="12,18,12,14">
       <DockPanel>
         <StackPanel DockPanel.Dock="Top">
           <StackPanel Orientation="Horizontal" Margin="7,1,0,25">
@@ -102,7 +102,7 @@
           <Button x:Name="FavoritesButton" Style="{StaticResource NavigationButton}" Margin="0,3,0,0"/>
           <DockPanel Margin="11,25,0,4" LastChildFill="True">
             <Button x:Name="NewAlbum" Style="{StaticResource QuietButton}" DockPanel.Dock="Right" ToolTip="新建收藏夹"
-                    Width="27" Height="27" MinHeight="0" Padding="0" FontFamily="{StaticResource IconFont}" FontSize="12" Content="&#xE710;"/>
+                    Width="29" Height="29" MinHeight="0" Padding="0" AutomationProperties.Name="新建收藏夹"><Viewbox Width="18" Height="18" VerticalAlignment="Center"><Canvas Width="20" Height="20"><Path Data="M11,16 H4 A1,1 0 0 1 3,15 V5 A1,1 0 0 1 4,4 H14 A1,1 0 0 1 15,5 V9 M7,4 V16 M15,12 V18 M12,15 H18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Button>
             <TextBlock Text="收藏夹" Foreground="{DynamicResource Muted}" FontWeight="SemiBold" VerticalAlignment="Center" FontSize="12"/>
           </DockPanel>
         </StackPanel>
@@ -115,7 +115,7 @@
       </DockPanel>
     </Border>
 
-    <Grid Grid.Column="1" Margin="26,17,15,10">
+    <Grid Grid.Column="1" Margin="24,17,13,10">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Grid Margin="0,0,14,0">
         <Grid.ColumnDefinitions>
@@ -124,8 +124,7 @@
         <Grid>
           <TextBox x:Name="SearchBox" Height="36" Padding="33,0,49,0" VerticalContentAlignment="Center"
                    AutomationProperties.Name="搜索文件名或路径" ToolTip="搜索文件名或路径 (Ctrl+F)"/>
-          <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="13" IsHitTestVisible="False"
-                     VerticalAlignment="Center" Margin="11,0,0,0" Foreground="{DynamicResource Muted}"/>
+          <Grid IsHitTestVisible="False" HorizontalAlignment="Left" Margin="10,0,0,0"><Viewbox Width="18" Height="18" VerticalAlignment="Center"><Canvas Width="20" Height="20"><Path Data="M13.5,8.5 A5,5 0 1 1 3.5,8.5 A5,5 0 0 1 13.5,8.5 M12,12 L17,17" Stroke="{DynamicResource Muted}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Grid>
           <Grid IsHitTestVisible="False">
             <Grid.Style>
               <Style TargetType="Grid">
@@ -155,16 +154,16 @@
         <Button x:Name="AddRoot" Grid.Column="3" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
                 AutomationProperties.Name="添加目录">
           <StackPanel Orientation="Horizontal">
-            <TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="12" Margin="0,0,7,0" VerticalAlignment="Center"/>
+            <Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center"><Canvas Width="20" Height="20"><Path Data="M13,16 H3.5 A1.5,1.5 0 0 1 2,14.5 V5.5 A1.5,1.5 0 0 1 3.5,4 H7 L9,6 H16.5 A1.5,1.5 0 0 1 18,7.5 V10 M15,12 V18 M12,15 H18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox>
             <TextBlock Text="添加目录"/>
           </StackPanel>
         </Button>
       </Grid>
 
       <Grid Grid.Row="1" Margin="0,29,14,17">
-        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel>
-          <TextBlock x:Name="TitleText" FontSize="34" FontFamily="Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI"
+          <TextBlock x:Name="TitleText" FontSize="31" FontFamily="Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI"
                      FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
           <TextBlock x:Name="CountText" Foreground="{DynamicResource Muted}" Margin="1,4,0,0" FontSize="12" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
@@ -173,6 +172,7 @@
           <ComboBoxItem Content="最新添加"/><ComboBoxItem Content="最早添加"/><ComboBoxItem Content="文件名"/>
           <ComboBoxItem Content="最近修改"/><ComboBoxItem Content="文件最大"/>
         </ComboBox>
+        <ComboBox x:Name="Density" Grid.Column="3" Width="66" Margin="7,0,0,0" VerticalAlignment="Bottom" ToolTip="缩略图大小" AutomationProperties.Name="缩略图大小"><ComboBoxItem Content="紧凑"/><ComboBoxItem Content="标准"/><ComboBoxItem Content="宽松"/></ComboBox>
         <ComboBox x:Name="FilterFiles" Grid.Column="2" MinWidth="103" Margin="7,0,0,0" SelectedIndex="0" VerticalAlignment="Bottom"
                   ToolTip="文件状态" AutomationProperties.Name="文件状态">
           <ComboBoxItem Content="全部文件"/><ComboBoxItem Content="原图可用"/><ComboBoxItem Content="缺失原图"/>
@@ -239,10 +239,8 @@
         <TextBlock x:Name="ErrorText" HorizontalAlignment="Center" FontSize="15" Foreground="{DynamicResource ViewerMuted}"/>
         <Button x:Name="Locate" Style="{StaticResource ViewerButton}" Content="重新定位原文件" Margin="0,12,0,0"/>
       </StackPanel>
-      <Button x:Name="Prev" Style="{StaticResource ViewerButton}" Content="&#xE76B;" FontFamily="{StaticResource IconFont}"
-              Padding="0" Width="38" Height="42" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14" ToolTip="上一张 (←)"/>
-      <Button x:Name="Next" Style="{StaticResource ViewerButton}" Content="&#xE76C;" FontFamily="{StaticResource IconFont}"
-              Padding="0" Width="38" Height="42" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14" ToolTip="下一张 (→)"/>
+      <Button x:Name="Prev" Style="{StaticResource FloatingViewerButton}" Padding="0" Width="40" Height="40" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14" ToolTip="上一张 (←)" AutomationProperties.Name="上一张"><Viewbox Width="20" Height="20" VerticalAlignment="Center"><Canvas Width="20" Height="20"><Path Data="M12,4.5 L6.5,10 L12,15.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Button>
+      <Button x:Name="Next" Style="{StaticResource FloatingViewerButton}" Padding="0" Width="40" Height="40" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="14" ToolTip="下一张 (→)" AutomationProperties.Name="下一张"><Viewbox Width="20" Height="20" VerticalAlignment="Center"><Canvas Width="20" Height="20"><Path Data="M8,4.5 L13.5,10 L8,15.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox></Button>
     </Grid>
     <ListBox x:Name="Film" Grid.Row="2" Background="{DynamicResource ViewerSurface}" BorderBrush="{DynamicResource ViewerEdge}"
              BorderThickness="0,1,0,0" Padding="10,5" ItemTemplate="{StaticResource FilmCard}" ItemContainerStyle="{StaticResource FilmItem}"
