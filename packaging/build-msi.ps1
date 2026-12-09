@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([version]$ReleaseVersion = '1.1.5', [string]$ReleaseDirectory)
+param([version]$ReleaseVersion = '1.1.6', [string]$ReleaseDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 if (!$ReleaseDirectory) { $ReleaseDirectory = Join-Path $root 'out\release' }
@@ -15,7 +15,9 @@ Copy-Item -LiteralPath (Join-Path $root 'prototype\art\study-1.jpg') -Destinatio
 $files = @(
     @{ Key = 'FrameShelf.exe'; Name = 'FrameShelf.exe'; Component = 'Application'; Version = "$ReleaseVersion.0" },
     @{ Key = 'QuickStart'; Name = 'QuickStart.txt'; Component = 'QuickStart'; Version = '' },
-    @{ Key = 'Sample'; Name = 'Sample.jpg'; Component = 'Sample'; Version = '' }
+    @{ Key = 'Sample'; Name = 'Sample.jpg'; Component = 'Sample'; Version = '' },
+    @{ Key = 'WebpDecoder'; Name = 'FrameShelfWebp.dll'; Component = 'WebpDecoder'; Version = '' },
+    @{ Key = 'WebpNotices'; Name = 'WebP-Notices.txt'; Component = 'WebpNotices'; Version = '' }
 )
 $ddf = @('.OPTION EXPLICIT','.Set CabinetNameTemplate=payload.cab','.Set DiskDirectoryTemplate=.','.Set Cabinet=ON','.Set Compress=ON')
 $ddf += $files | ForEach-Object { '"' + $_.Name + '" "' + $_.Key + '"' }
@@ -54,10 +56,12 @@ Table Directory 'Directory|Directory_Parent|DefaultDir' 's72|S72|l255' 'Director
 Table Component 'Component|ComponentId|Directory_|Attributes|Condition|KeyPath' 's72|S38|s72|i2|S255|S72' 'Component' @(
     "Application|$component|INSTALLDIR|260||InstallVersion",
     'QuickStart|{3641C065-8A74-42B2-8751-667E8D272EEF}|DOCSDIR|260||DocsInstalled',
-    'Sample|{42FF8670-1A2B-4612-99D6-FC82EACD2019}|SAMPLESDIR|260||SampleInstalled'
+    'Sample|{42FF8670-1A2B-4612-99D6-FC82EACD2019}|SAMPLESDIR|260||SampleInstalled',
+    'WebpDecoder|{F563026F-7D18-4F92-B274-48BE28D707C9}|INSTALLDIR|256||WebpDecoder',
+    'WebpNotices|{9CD450C2-A5AC-4EBD-82E2-21066E25D969}|DOCSDIR|256||WebpNotices'
 )
 Table Feature 'Feature|Feature_Parent|Title|Description|Display|Level|Directory_|Attributes' 's38|S38|L64|L255|I2|i2|S72|i2' 'Feature' @('Main||FrameShelf||1|1|INSTALLDIR|0')
-Table FeatureComponents 'Feature_|Component_' 's38|s72' 'Feature_|Component_' @('Main|Application','Main|QuickStart','Main|Sample')
+Table FeatureComponents 'Feature_|Component_' 's38|s72' 'Feature_|Component_' @('Main|Application','Main|QuickStart','Main|Sample','Main|WebpDecoder','Main|WebpNotices')
 $fileRows = for ($i = 0; $i -lt $files.Count; $i++) {
     $file = $files[$i]
     $size = (Get-Item -LiteralPath (Join-Path $work $file.Name)).Length

@@ -1,6 +1,6 @@
 # 帧集 FrameShelf
 
-帧集是 Windows 11 x64 上的本地图片管理器，支持 JPEG、PNG 和静态 WebP。添加目录后，帧集会扫描子目录并监测文件变化。原图存放在你选择的位置，图库用 SQLite 保存收藏、收藏夹和浏览位置。
+帧集是 Windows 11 x64 上的本地图片管理器，支持 JPEG、PNG 和静态 WebP；安装包自带 WebP 备用解码器，不要求另外安装商店扩展。添加目录后，帧集会扫描子目录并监测文件变化。原图存放在你选择的位置，图库用 SQLite 保存收藏、收藏夹和浏览位置。
 
 ## 浏览与整理
 
@@ -21,7 +21,7 @@
 
 ## 构建和验证
 
-在 Windows 11 x64 上安装 Visual Studio Build Tools 的 MSBuild 组件，从仓库根目录运行 PowerShell。
+在 Windows 11 x64 上安装 Visual Studio Build Tools 的 MSBuild、MSVC x64 和 Windows SDK 组件，并让 CMake（3.20 或以上）可在 PowerShell 中运行，从仓库根目录运行 PowerShell。
 
 ```powershell
 .\build.ps1
@@ -36,4 +36,4 @@ $fixtures = Join-Path $env:TEMP ([Guid]::NewGuid().ToString('N'))
 & $smoke $fixtures (Join-Path $PWD 'prototype\art')
 ```
 
-Windows Server 运行器可传入 `--without-webp` 跳过系统 WebP 编解码器测试。安装包的构建步骤见 [MSI 打包说明](packaging/README.md)。
+构建会下载并校验固定版本的 libwebp 源码。只依赖系统解码器的开发构建可传入 `-SystemWebpOnly`，但不能保证支持 WebP。安装包的构建步骤见 [MSI 打包说明](packaging/README.md)。

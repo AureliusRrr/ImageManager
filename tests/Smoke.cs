@@ -45,22 +45,30 @@ namespace FrameShelf {
                     new { Name = "lossy", Width = 640, Height = 96, Bytes = "UklGRrYAAABXRUJQVlA4IKoAAACQEACdASqAAmAAPm02mUmkIyKhICgAgA2JaW7hdrEe3AfgAAAT2Ae+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyG8AA/v6T3///EM9HqXh///wq3DEMnQAAAAAAAAAAAA==" },
                     new { Name = "lossless-alpha", Width = 96, Height = 384, Bytes = "UklGRiYAAABXRUJQVlA4TBkAAAAvX8BfEAdQ5FIUqmkBIUHC//cmI/qf9r8/AA==" }
                 };
-                bool decoded = true;
                 foreach (var fixture in webpFixtures) {
-                    try {
-                        var webp = Path.Combine(nested, fixture.Name + ".webp");
-                        File.WriteAllBytes(webp, Convert.FromBase64String(fixture.Bytes));
-                        var original = Imaging.Decode(webp, 0);
-                        var preview = Imaging.Decode(webp, 320);
-                        Assert(original.PixelWidth == fixture.Width && original.PixelHeight == fixture.Height &&
-                            Math.Max(preview.PixelWidth, preview.PixelHeight) == 320, "WebP original and thumbnail size");
-                        Console.WriteLine("WebP " + fixture.Name + " decoded successfully");
-                    } catch (Exception error) {
-                        Console.WriteLine("WebP " + fixture.Name + " failed: " + error);
-                        decoded = false;
+                    var webp = Path.Combine(nested, fixture.Name + ".webp");
+                    byte[] originalBytes = Convert.FromBase64String(fixture.Bytes);
+                    File.WriteAllBytes(webp, originalBytes);
+                    Size originalSize;
+                    var original = WebpFallback.Decode(webp, 0, out originalSize);
+                    var preview = Imaging.Decode(webp, 320);
+                    Assert(originalSize == new Size(fixture.Width, fixture.Height) &&
+                        original.PixelWidth == fixture.Width && original.PixelHeight == fixture.Height &&
+                        Math.Max(preview.PixelWidth, preview.PixelHeight) == 320, "WebP original and thumbnail size");
+                    if (fixture.Name == "lossless-alpha") {
+                        var pixel = new byte[4];
+                        original.CopyPixels(new Int32Rect(0, 0, 1, 1), pixel, 4, 0);
+                        Assert(pixel.SequenceEqual(new byte[] { 80, 200, 20, 105 }), "WebP preserves transparent BGRA pixels");
                     }
+                    Assert(originalBytes.SequenceEqual(File.ReadAllBytes(webp)), "WebP decoding never writes the source");
+                    Console.WriteLine("WebP " + fixture.Name + " decoded successfully");
                 }
-                Assert(decoded, "Windows WebP codec supports lossy and lossless-alpha fixtures");
+                string corrupt = Path.Combine(output, "corrupt.webp");
+                File.WriteAllText(corrupt, "not a WebP file");
+                bool rejected = false;
+                try { Size ignored; WebpFallback.Decode(corrupt, 320, out ignored); }
+                catch (FileFormatException) { rejected = true; }
+                Assert(rejected, "invalid WebP is rejected by the fallback decoder");
             }
             File.Copy(Path.Combine(demo, "study-5.jpg"), Path.Combine(nested, "递归扫描.jpg"));
 
