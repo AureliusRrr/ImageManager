@@ -139,7 +139,7 @@ namespace FrameShelf {
                                         settingsWindow.StartUpdateChecks();
                                         var notice=(Button)((Grid)settingsWindow.Content).FindName("UpdateNotice");
                                         await WaitFor(()=>notice.IsVisible && notice.Content.ToString().Contains(next.ToString()),"startup detects a new release and displays the update notice");
-                                        await CheckBackupSettings(settingsWindow,backupFolder);
+                                        await CheckSettings(settingsWindow,settingsLibrary,backupFolder);
                                     }
                                     finally { settingsWindow.Close(); settingsWindow.WaitForWork(); }
                                 }
@@ -300,29 +300,63 @@ namespace FrameShelf {
             Assert(https.Package(next)=="https://example.invalid/releases/FrameShelf-"+next+"-x64.msi","HTTPS downloads stay on the configured release origin");
         }
 
-        static async Task CheckBackupSettings(MainWindow owner,string backupFolder) {
+        static IEnumerable<T> Logical<T>(DependencyObject root) where T : DependencyObject {
+            if (root is T match) yield return match;
+            foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+                foreach (var descendant in Logical<T>(child)) yield return descendant;
+        }
+
+        static async Task CheckSettings(MainWindow owner,Library library,string backupFolder) {
             var settings=(Button)((Grid)owner.Content).FindName("SettingsButton");
             var done=new TaskCompletionSource<bool>();
-            var timer=new System.Windows.Threading.DispatcherTimer { Interval=TimeSpan.FromMilliseconds(35) };
-            timer.Tick += (s,e) => {
+            var timer=new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
+            timer.Tick += async (s,e) => {
                 var dialog=owner.OwnedWindows.Cast<Window>().SingleOrDefault(window=>window.Title=="图库设置" && window.IsVisible);
                 if(dialog==null)return;
                 timer.Stop();
                 try {
-                    var pane=(StackPanel)dialog.Content;
-                    var rows=pane.Children.OfType<StackPanel>();
-                    var buttons=rows.SelectMany(row=>row.Children.OfType<Button>()).Select(b=>(string)b.Content).ToList();
-                    Assert(buttons.Contains("立即备份") && buttons.Contains("从备份恢复…") && buttons.Contains("更改位置…"),"settings exposes backup and restore controls");
-                    Assert(pane.Children.OfType<TextBlock>().Any(t=>t.Text==Path.Combine(backupFolder,"library.sqlite")),"settings shows configured backup path");
-                    var text = pane.Children.OfType<TextBlock>().Single(t => t.Text.StartsWith("当前版本 "));
+                    var layout=(Grid)dialog.Content;
+                    var nav=Logical<ListBox>(layout).Single(x => x.Name == "SettingsNav");
+                    var body=Logical<ContentControl>(layout).Single(x => x.Name == "SettingsBody");
+                    Assert(nav.Items.Count==5 && nav.SelectedIndex==0 && Grid.GetColumn(nav)==0, "settings opens on Appearance with five categories");
+                    var theme=Logical<ComboBox>(body).Single(x => x.Name == "AppearanceTheme");
+                    var density=Logical<ComboBox>(body).Single(x => x.Name == "AppearanceDensity");
+                    var film=Logical<CheckBox>(body).Single(x => x.Name == "AppearanceFilm");
+                    theme.SelectedIndex=2;
+                    Assert(Theme.Dark && library.Pref("appearanceTheme")=="dark","dark theme applies immediately and is saved");
+                    await Capture(dialog, "settings-dark");
+                    theme.SelectedIndex=1;
+                    density.SelectedIndex=2;
+                    ((IToggleProvider)new CheckBoxAutomationPeer(film).GetPattern(PatternInterface.Toggle)).Toggle();
+                    await WaitFor(() => library.Pref("viewerFilm")=="0", "filmstrip preference applies and is saved");
+                    Assert(!Theme.Dark && library.Pref("appearanceTheme")=="light" && library.Pref("galleryDensity")=="2",
+                        "light theme and gallery density persist from Appearance");
+                    Assert(((ListBox)((Grid)owner.Content).FindName("Film")).Visibility == Visibility.Collapsed,
+                        "filmstrip preference takes effect immediately");
+                    Assert(((SolidColorBrush)layout.Background).Color == Color.FromRgb(250,250,252),
+                        "the settings canvas shares the gallery background");
+                    await Capture(dialog, "settings-light");
+                    nav.SelectedIndex=1;
+                    Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"添加目录")), "Library category exposes source folders");
+                    nav.SelectedIndex=2;
+                    var buttons=Logical<Button>(body).Select(b=>b.Content as string).ToList();
+                    Assert(buttons.Contains("立即备份") && buttons.Contains("从备份恢复…") && buttons.Contains("更改位置…"),"backup category exposes backup and restore controls");
+                    Assert(Logical<TextBlock>(body).Any(t=>t.Text==Path.Combine(backupFolder,"library.sqlite")),"settings shows configured backup path");
+                    nav.SelectedIndex=4;
+                    var text = Logical<TextBlock>(body).Single(t => t.Text.StartsWith("当前版本 "));
                     string sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
                     Assert(text.Text.Contains(ReleaseSource.Current.ToString()) && text.Text.Contains("Windows x64"),
-                        "settings shows the local executable version and architecture without opening update settings");
+                        "About shows the local executable version and architecture without checking for updates");
                     if (sha != null && System.Text.RegularExpressions.Regex.IsMatch(sha, "^[a-fA-F0-9]{40}$"))
                         Assert((string)text.ToolTip == sha.ToLowerInvariant() && text.Text.Contains(sha.Substring(0,8).ToLowerInvariant()),
-                            "settings identifies the exact CI build");
-                    var versionButtons = pane.Children.OfType<WrapPanel>().SelectMany(row => row.Children.OfType<Button>()).Select(b => (string)b.Content);
-                    Assert(versionButtons.Contains("复制版本信息") && versionButtons.Contains("版本与更新…"), "settings exposes version copying and update controls");
+                            "About identifies the exact CI build");
+                    Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"复制版本信息")), "About offers version copying");
+                    Click(Logical<Button>(body).Single(b=>Equals(b.Content,"版本与更新…")));
+                    await WaitFor(() => nav.SelectedIndex==3, "About opens Updates in the same window");
+                    Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"保存并检查")), "Updates exposes the source and check controls");
+                    nav.SelectedIndex=0;
+                    Assert(theme.SelectedIndex==1 && density.SelectedIndex==2 && film.IsChecked==false,"category navigation retains appearance choices");
+                    theme.SelectedIndex=0;
                     done.SetResult(true);
                 } catch(Exception error) { done.SetException(error); }
                 finally { dialog.Close(); }
@@ -330,7 +364,7 @@ namespace FrameShelf {
             timer.Start();
             Click(settings);
             try {
-                if(await Task.WhenAny(done.Task,Task.Delay(3000))!=done.Task)throw new InvalidOperationException("Settings dialog did not open.");
+                if(await Task.WhenAny(done.Task,Task.Delay(15000))!=done.Task)throw new InvalidOperationException("Settings dialog did not complete.");
                 await done.Task;
             } finally { timer.Stop(); }
         }
@@ -590,10 +624,10 @@ namespace FrameShelf {
             double width = w.Width, height = w.Height;
             try {
                 Theme.Apply(false);
-                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(255, 252, 240), "light appearance uses the Paper background");
+                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(250, 250, 252), "light appearance uses the updated gallery background");
                 await Capture(w, "gallery-light");
                 Theme.Apply(true);
-                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(16, 15, 15), "dark appearance applies to the existing gallery");
+                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(17, 18, 22), "dark appearance applies to the existing gallery");
                 await Capture(w, "gallery-dark");
 
                 w.Width = w.MinWidth; w.Height = w.MinHeight;
@@ -612,7 +646,7 @@ namespace FrameShelf {
             }
         }
 
-        static async Task Capture(MainWindow window, string name) {
+        static async Task Capture(Window window, string name) {
             string folder = Environment.GetEnvironmentVariable("FRAMESHELF_PREVIEW_DIR");
             if (string.IsNullOrEmpty(folder)) return;
             var shell = (Grid)window.Content;

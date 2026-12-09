@@ -109,9 +109,9 @@ namespace FrameShelf {
             notice.Visibility=availableVersion==null?Visibility.Collapsed:Visibility.Visible;
             notice.Content=availableVersion==null?"":"发现新版 "+availableVersion;
         }
-        void OpenUpdateSettings(){
-            var pane=new StackPanel{Margin=new Thickness(20)};
-            pane.Children.Add(new TextBlock{Text="当前版本  "+ReleaseSource.Current,FontSize=19,FontWeight=FontWeights.SemiBold});
+        void OpenUpdateSettings() { OpenSettingsAt(3); }
+        UIElement SettingsUpdates(){
+            var pane=new StackPanel();
             pane.Children.Add(new TextBlock{Text="发布目录或 HTTPS 版本清单",Margin=new Thickness(0,15,0,6)});
             var field=new TextBox{Text=UpdateSource(),Padding=new Thickness(6)};
             pane.Children.Add(field);
@@ -120,9 +120,7 @@ namespace FrameShelf {
             var row=new WrapPanel();
             var check=new Button{Content="保存并检查"};
             var show=new Button{Content="查看新版安装包",Margin=new Thickness(8,0,0,0),IsEnabled=availableVersion!=null};
-            var done=new Button{Content="关闭",IsCancel=true,Margin=new Thickness(8,0,0,0)};
-            row.Children.Add(check);row.Children.Add(show);row.Children.Add(done);pane.Children.Add(row);
-            var dialog=Dialog("版本与更新",pane,485);
+            row.Children.Add(check);row.Children.Add(show);pane.Children.Add(row);
             field.TextChanged+=(s,e)=>show.IsEnabled=false;
             check.Click+=async (s,e)=>{
                 string location=field.Text.Trim();
@@ -135,7 +133,7 @@ namespace FrameShelf {
                 status.Text=updateMessage;show.IsEnabled=availableVersion!=null;
             };
             show.Click+=(s,e)=>ReportErrors(()=>{if(availableVersion!=null)availableSource.ShowPackage(availableVersion);});
-            dialog.ShowDialog();
+            return SettingsCard("检查更新", "当前版本 " + ReleaseSource.Current + "。可从发布目录或 HTTPS 版本清单检查。", pane);
         }
     }
 }

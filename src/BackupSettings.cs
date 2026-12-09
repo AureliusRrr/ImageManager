@@ -105,58 +105,18 @@ namespace FrameShelf {
             catch (UnauthorizedAccessException) { }
         }
 
-        void OpenSettings() {
-            var pane = new StackPanel { Margin = new Thickness(20) };
-            pane.Children.Add(new TextBlock { Text = "扫描目录", FontSize = 19, FontWeight = FontWeights.SemiBold });
+        UIElement SettingsLibrary(Window dlg) {
+            var panel = new StackPanel();
             var paths = new ListBox { Margin = new Thickness(0, 12, 0, 8), MinHeight = 85, MaxHeight = 145, ItemsSource = library.Roots() };
-            pane.Children.Add(paths);
+            panel.Children.Add(paths);
             var sources = new StackPanel { Orientation = Orientation.Horizontal };
             var add = new Button { Content = "添加目录" };
             var remove = new Button { Content = "停止扫描", Margin = new Thickness(8,0,0,0), IsEnabled = false };
             var scan = new Button { Content = "重新扫描", Margin = new Thickness(8,0,0,0) };
-            sources.Children.Add(add); sources.Children.Add(remove); sources.Children.Add(scan); pane.Children.Add(sources);
+            sources.Children.Add(add); sources.Children.Add(remove); sources.Children.Add(scan); panel.Children.Add(sources);
 
-            pane.Children.Add(new TextBlock { Text = "图库备份", FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0,22,0,6) });
-            pane.Children.Add(new TextBlock { Text = "自动保存收藏、添加日期和设置。原图继续放在原目录。", TextWrapping = TextWrapping.Wrap });
-            var backupPath = new TextBlock { Margin = new Thickness(0,8,0,3), TextWrapping = TextWrapping.Wrap, Foreground = Theme.Brush("Muted") };
-            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,10), Foreground = Theme.Brush("Muted") };
-            pane.Children.Add(backupPath); pane.Children.Add(status);
-            var actions = new StackPanel { Orientation = Orientation.Horizontal };
-            var change = new Button { Content = "更改位置…" };
-            var save = new Button { Content = "立即备份", Margin = new Thickness(8,0,0,0) };
-            var restore = new Button { Content = "从备份恢复…", Margin = new Thickness(8,0,0,0) };
-            actions.Children.Add(change); actions.Children.Add(save); actions.Children.Add(restore); pane.Children.Add(actions);
-            pane.Children.Add(new TextBlock { Text = "关于帧集", FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0,22,0,6) });
-            string commit = ReleaseSource.BuildCommit;
-            string version = "当前版本 " + ReleaseSource.Current + "  ·  " + ReleaseSource.BuildPlatform;
-            var versionInfo = new TextBlock {
-                Text = version + (commit == null ? "" : "  ·  构建 " + commit.Substring(0,8)),
-                Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap
-            };
-            if (commit != null) versionInfo.ToolTip = commit;
-            pane.Children.Add(versionInfo);
-            var versionActions = new WrapPanel { Margin = new Thickness(0,9,0,0) };
-            var versions = new Button { Content = "版本与更新…" };
-            var copyVersion = new Button { Content = "复制版本信息", Margin = new Thickness(8,0,0,0) };
-            versionActions.Children.Add(versions); versionActions.Children.Add(copyVersion); pane.Children.Add(versionActions);
-            copyVersion.Click += (s,e) => ReportErrors(() => {
-                Clipboard.SetText("帧集 FrameShelf · " + version + (commit == null ? "" : Environment.NewLine + "构建 " + commit));
-                copyVersion.Content = "已复制";
-            });
-            var done = new Button { Content = "完成", IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0,12,0,0) };
-            pane.Children.Add(done);
-            var dlg = Dialog("图库设置", pane, 550);
-
-            Action refreshBackup = () => {
-                backupPath.Text = BackupFile;
-                status.Text = backupError ?? (File.Exists(BackupFile)
-                    ? "备份文件更新于 " + File.GetLastWriteTime(BackupFile).ToString("yyyy-MM-dd HH:mm")
-                    : "尚未创建备份");
-            };
-            refreshBackup();
             add.Click += (s,e) => { dlg.Close(); AddDirectory(); };
             scan.Click += async (s,e) => { dlg.Close(); await Scan(); };
-            versions.Click += (s,e) => { dlg.Close(); OpenUpdateSettings(); };
             paths.SelectionChanged += (s,e) => remove.IsEnabled = paths.SelectedItem != null;
             remove.Click += (s,e) => ReportErrors(() => {
                 var path = paths.SelectedItem as string;
@@ -167,6 +127,26 @@ namespace FrameShelf {
                 paths.ItemsSource = library.Roots();
                 UpdateWatches();
             });
+            return SettingsCard("扫描目录", "帧集会收录这些目录及其子目录中的图片，不移动原文件。", panel);
+        }
+
+        UIElement SettingsBackup(Window dlg) {
+            var panel = new StackPanel();
+            var backupPath = new TextBlock { Margin = new Thickness(0,8,0,3), TextWrapping = TextWrapping.Wrap };
+            var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,10) };
+            panel.Children.Add(backupPath); panel.Children.Add(status);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal };
+            var change = new Button { Content = "更改位置…" };
+            var save = new Button { Content = "立即备份", Margin = new Thickness(8,0,0,0) };
+            var restore = new Button { Content = "从备份恢复…", Margin = new Thickness(8,0,0,0) };
+            actions.Children.Add(change); actions.Children.Add(save); actions.Children.Add(restore); panel.Children.Add(actions);
+            Action refreshBackup = () => {
+                backupPath.Text = BackupFile;
+                status.Text = backupError ?? (File.Exists(BackupFile)
+                    ? "备份文件更新于 " + File.GetLastWriteTime(BackupFile).ToString("yyyy-MM-dd HH:mm")
+                    : "尚未创建备份");
+            };
+            refreshBackup();
             change.Click += (s,e) => ReportErrors(() => {
                 using (var picker = new Forms.FolderBrowserDialog { Description = "选择存放图库备份的文件夹", SelectedPath = BackupFolder }) {
                     if (picker.ShowDialog(new NativeOwner(dlg)) != Forms.DialogResult.OK) return;
@@ -195,7 +175,29 @@ namespace FrameShelf {
                 dlg.Close();
                 await RestoreBackup(picked);
             };
-            dlg.ShowDialog();
+            return SettingsCard("图库备份", "备份收藏、添加日期和设置。原图请另行备份。", panel);
+        }
+
+        UIElement SettingsAbout(Action openUpdates) {
+            var panel = new StackPanel();
+            string commit = ReleaseSource.BuildCommit;
+            string version = "当前版本 " + ReleaseSource.Current + "  ·  " + ReleaseSource.BuildPlatform;
+            var versionInfo = new TextBlock {
+                Text = version + (commit == null ? "" : "  ·  构建 " + commit.Substring(0,8)),
+                TextWrapping = TextWrapping.Wrap
+            };
+            if (commit != null) versionInfo.ToolTip = commit;
+            panel.Children.Add(versionInfo);
+            var versionActions = new WrapPanel { Margin = new Thickness(0,9,0,0) };
+            var versions = new Button { Content = "版本与更新…" };
+            var copyVersion = new Button { Content = "复制版本信息", Margin = new Thickness(8,0,0,0) };
+            versionActions.Children.Add(versions); versionActions.Children.Add(copyVersion); panel.Children.Add(versionActions);
+            copyVersion.Click += (s,e) => ReportErrors(() => {
+                Clipboard.SetText("帧集 FrameShelf · " + version + (commit == null ? "" : Environment.NewLine + "构建 " + commit));
+                copyVersion.Content = "已复制";
+            });
+            versions.Click += (s,e) => openUpdates();
+            return SettingsCard("帧集 FrameShelf", "本地图片图库", panel);
         }
 
         string ChooseBackup(Window owner) {

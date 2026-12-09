@@ -52,6 +52,7 @@ namespace FrameShelf {
             this.pickImage = pickImage ?? ChooseImage;
             this.defaultBackupFolder = defaultBackupFolder;
             page = library.Pref("page", Recent);
+            ApplyAppearance();
             SetValue(Thumb.CacheRootProperty, Path.Combine(library.Home, "thumbs"));
             Title = "帧集 · FrameShelf"; Width = 1210; Height = 790; MinWidth = 680; MinHeight = 490;
             SetResourceReference(BackgroundProperty, "Base");
@@ -61,6 +62,7 @@ namespace FrameShelf {
                 shell = (Grid)XamlReader.Load(markup);
             Content = shell;
             gallery = Find<ListBox>("Gallery"); film = Find<ListBox>("Film");
+            film.Visibility = ShowViewerFilm ? Visibility.Visible : Visibility.Collapsed;
             searchBox = Find<TextBox>("SearchBox"); sortPhotos = Find<ComboBox>("SortPhotos"); filterFiles = Find<ComboBox>("FilterFiles");
             ConfigureGalleryQuery();
             var density = Find<ComboBox>("Density");
@@ -165,8 +167,7 @@ namespace FrameShelf {
         void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e) {
             Dispatcher.BeginInvoke(new Action(() => {
                 if (closing) return;
-                Theme.Apply();
-                Theme.ApplyFrame(this, position >= 0);
+                ApplyAppearance();
             }));
         }
         static T Descendant<T>(DependencyObject node) where T : DependencyObject {
