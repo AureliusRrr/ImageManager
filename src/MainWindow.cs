@@ -315,6 +315,15 @@ namespace FrameShelf {
         }
 
         void ConfigureGalleryQuery() {
+            var hint = Find<TextBlock>("SearchHint");
+            var shortcut = Find<Border>("SearchShortcut");
+            searchBox.SizeChanged += (s, e) => {
+                // Fit the search bar to its actual room without reflowing the gallery.
+                bool compact = e.NewSize.Width < 215;
+                hint.Text = compact ? "搜索图片" : "搜索文件名或路径";
+                hint.Margin = new Thickness(34, 0, compact ? 10 : 50, 0);
+                shortcut.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+            };
             GallerySort sort;
             if (!Enum.TryParse(library.Pref("gallerySort"), out sort) || !Enum.IsDefined(typeof(GallerySort), sort)) sort = GallerySort.Newest;
             sortPhotos.SelectedIndex = (int)sort;

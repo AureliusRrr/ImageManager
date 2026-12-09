@@ -731,6 +731,11 @@ namespace FrameShelf {
             try {
                 Theme.Apply(false, false);
                 Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(250, 250, 252), "light appearance uses the updated gallery background");
+                var searchHint = (TextBlock)shell.FindName("SearchHint");
+                var searchShortcut = (Border)shell.FindName("SearchShortcut");
+                var searchBox = (TextBox)shell.FindName("SearchBox");
+                Assert(searchHint.Text == "搜索文件名或路径" && searchShortcut.IsVisible,
+                    "wide search explains what it matches and shows its shortcut");
                 await Capture(w, "gallery-light");
                 Theme.Apply(true, false);
                 Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(17, 18, 22), "dark appearance applies to the existing gallery");
@@ -757,6 +762,13 @@ namespace FrameShelf {
                     var rect = control.TransformToAncestor(shell).TransformBounds(new Rect(control.RenderSize));
                     Assert(rect.Left >= 0 && rect.Right <= shell.ActualWidth + 1 && rect.Width > 80, name + " fits at minimum width");
                 }
+                Assert(searchHint.Text == "搜索图片" && !searchShortcut.IsVisible,
+                    "narrow search uses a complete short label rather than an ellipsis");
+                var hintWidth = new FormattedText(searchHint.Text, System.Globalization.CultureInfo.CurrentUICulture,
+                    searchHint.FlowDirection, new Typeface(searchHint.FontFamily, searchHint.FontStyle, searchHint.FontWeight, searchHint.FontStretch),
+                    searchHint.FontSize, searchHint.Foreground, VisualTreeHelper.GetDpi(searchHint).PixelsPerDip).Width;
+                Assert(searchHint.ActualWidth + 1 >= hintWidth, "the compact search hint fits its actual text");
+                Assert((string)searchBox.ToolTip == "搜索文件名或路径 (Ctrl+F)", "the compact toolbar still exposes scope and shortcut");
                 Assert(gallery.ActualHeight > 250, "compact layout preserves room for photos");
                 await Capture(w, "gallery-compact");
             } finally {
