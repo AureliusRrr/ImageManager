@@ -14,10 +14,12 @@ namespace FrameShelf {
     internal static class Theme {
         internal const string Typeface = "Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI";
         public static bool Dark { get; private set; }
+        internal static bool HighContrast { get; private set; }
 
         public static Brush Brush(string key) { return (Brush)Application.Current.FindResource(key); }
 
-        public static void Apply(bool? dark = null) {
+        public static void Apply(bool? dark = null, bool? highContrast = null) {
+            HighContrast = highContrast ?? SystemParameters.HighContrast;
             Dark = dark ?? Convert.ToInt32(Registry.GetValue(
                 @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1)) == 0;
 
@@ -41,7 +43,10 @@ namespace FrameShelf {
             Set(resources, "ScrollThumb", "#B8BDC7", "#575E6E");
             Set(resources, "ScrollThumbHover", "#848995", "#848995");
 
-            Set(resources, "FavoriteBadge", "#A44331", "#A44331");
+            Set(resources, "FavoriteBadge", "#A44331");
+            Set(resources, "FavoriteBadgeInk", "#FAFAFC");
+            resources["ViewerScrollTrackColor"] = Color.FromRgb(27,29,34);
+            resources["ViewerScrollThumbColor"] = Color.FromRgb(87,94,110);
             Set(resources, "ViewerGlass", "#D9272A31");
             Set(resources, "ViewerGlassEdge", "#A6757F92");
             Set(resources, "ViewerBase", "#111216");
@@ -54,6 +59,19 @@ namespace FrameShelf {
             Set(resources, "ViewerAccent", "#A9C5FF");
             Set(resources, "ViewerTint", "#263D64");
 
+            if (HighContrast) {
+                // Use the actual user-selected contrast scheme, not a dark theme look-alike.
+                UseSystemBrush(resources, SystemColors.WindowBrush, "Base", "Side", "Surface", "Well", "Tint", "WarningSurface",
+                    "ScrollTrack", "ViewerBase", "ViewerSurface", "ViewerControl", "ViewerTint", "ViewerGlass");
+                UseSystemBrush(resources, SystemColors.WindowTextBrush, "Ink", "Muted", "Edge", "ScrollThumb", "ViewerInk",
+                    "ViewerMuted", "ViewerEdge", "ViewerGlassEdge", "StatusInk", "WarningInk");
+                UseSystemBrush(resources, SystemColors.ControlBrush, "Hover", "ViewerHover");
+                UseSystemBrush(resources, SystemColors.HighlightBrush, "Accent", "PrimaryHover", "ViewerAccent", "ScrollThumbHover", "FavoriteBadge");
+                UseSystemBrush(resources, SystemColors.HighlightTextBrush, "OnAccent", "FavoriteBadgeInk");
+                resources["ViewerScrollTrackColor"] = SystemColors.WindowColor;
+                resources["ViewerScrollThumbColor"] = SystemColors.WindowTextColor;
+            }
+
             resources[SystemColors.WindowBrushKey] = resources["Surface"];
             resources[SystemColors.WindowTextBrushKey] = resources["Ink"];
             resources[SystemColors.ControlBrushKey] = resources["Side"];
@@ -62,6 +80,10 @@ namespace FrameShelf {
             resources[SystemColors.MenuTextBrushKey] = resources["Ink"];
             resources[SystemColors.HighlightBrushKey] = resources["Accent"];
             resources[SystemColors.HighlightTextBrushKey] = resources["OnAccent"];
+        }
+
+        static void UseSystemBrush(ResourceDictionary resources, Brush brush, params string[] keys) {
+            foreach (string key in keys) resources[key] = brush;
         }
 
         static void Set(ResourceDictionary resources, string key, string light, string dark = null) {
@@ -82,8 +104,14 @@ namespace FrameShelf {
             IntPtr handle = new WindowInteropHelper(window).Handle;
             if (handle == IntPtr.Zero) return;
             const int ImmersiveDarkMode = 20, CaptionColor = 35, TextColor = 36;
-            int dark = Dark || viewer ? 1 : 0;
+            int dark = !HighContrast && (Dark || viewer) ? 1 : 0;
             DwmSetWindowAttribute(handle, ImmersiveDarkMode, ref dark, sizeof(int));
+            if (HighContrast) {
+                int defaultColor = -1; // DWMWA_COLOR_DEFAULT: return title-bar colors to Windows.
+                DwmSetWindowAttribute(handle, CaptionColor, ref defaultColor, sizeof(int));
+                DwmSetWindowAttribute(handle, TextColor, ref defaultColor, sizeof(int));
+                return;
+            }
             SetFrameColor(handle, CaptionColor, viewer ? "ViewerSurface" : "Side");
             SetFrameColor(handle, TextColor, viewer ? "ViewerInk" : "Ink");
         }

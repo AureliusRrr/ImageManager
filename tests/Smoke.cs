@@ -653,12 +653,26 @@ namespace FrameShelf {
             var shell = (Grid)w.Content;
             double width = w.Width, height = w.Height;
             try {
-                Theme.Apply(false);
+                Theme.Apply(false, false);
                 Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(250, 250, 252), "light appearance uses the updated gallery background");
                 await Capture(w, "gallery-light");
-                Theme.Apply(true);
+                Theme.Apply(true, false);
                 Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(17, 18, 22), "dark appearance applies to the existing gallery");
                 await Capture(w, "gallery-dark");
+
+                Theme.Apply(false, true);
+                Assert(Theme.HighContrast && ((SolidColorBrush)shell.Background).Color == SystemColors.WindowColor,
+                    "contrast schemes override the app theme for the gallery background");
+                var viewer = (Grid)shell.FindName("ViewerPage");
+                Assert(((SolidColorBrush)viewer.Background).Color == SystemColors.WindowColor &&
+                    ((SolidColorBrush)Theme.Brush("ViewerInk")).Color == SystemColors.WindowTextColor,
+                    "viewer uses Windows contrast colors");
+                Assert(((SolidColorBrush)Theme.Brush("FavoriteBadge")).Color == SystemColors.HighlightColor &&
+                    ((SolidColorBrush)Theme.Brush("FavoriteBadgeInk")).Color == SystemColors.HighlightTextColor,
+                    "favorite marker keeps the system contrast color pair");
+                Theme.Apply(true, false);
+                Assert(!Theme.HighContrast && ((SolidColorBrush)shell.Background).Color == Color.FromRgb(17,18,22),
+                    "leaving system contrast restores the chosen app theme");
 
                 w.Width = w.MinWidth; w.Height = w.MinHeight;
                 w.UpdateLayout();
