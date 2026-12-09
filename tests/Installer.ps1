@@ -72,30 +72,61 @@ function InstallThroughWizard($msi,$directory) {
     }
     try {
         $dialog=WaitElement $root $windowName $scope::Children 'setup dialog'
-        # MSI PathEdit is a special native control and may not expose UIA's Edit pattern.
-        # The authored dialog focuses it first; type a new absolute path as a user would.
-        Add-Type -AssemblyName System.Windows.Forms
-        $dialog.SetFocus()
-        [System.Windows.Forms.SendKeys]::SendWait('{HOME}+{END}')
-        Set-Clipboard -Value $directory
-        [System.Windows.Forms.SendKeys]::SendWait('^v')
-        [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
-        $install=[System.Windows.Automation.PropertyCondition]::new($types::NameProperty,'Install')
-        (WaitElement $dialog $install $scope::Descendants 'Install button').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        $success=[System.Windows.Automation.PropertyCondition]::new($types::NameProperty,'FrameShelf setup is complete.')
-        $close=[System.Windows.Automation.PropertyCondition]::new($types::NameProperty,'Close')
+        # Windows Installer native controls are not reliably exposed to UI Automation.
+        # Use window messages to target the edit and button within this exact setup dialog.
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class InstallerControls {
+    delegate bool EnumProc(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr hwnd, EnumProc callback, IntPtr data);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int limit);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr arg, StringBuilder text);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr arg1, IntPtr arg2);
+    public static string Caption(IntPtr hwnd) {
+        var text = new StringBuilder(1024);
+        SendMessage(hwnd, 0x000D, new IntPtr(text.Capacity), text);
+        return text.ToString();
+    }
+    public static IntPtr Find(IntPtr dialog, string type, string caption) {
+        IntPtr found = IntPtr.Zero;
+        EnumChildWindows(dialog, (hwnd, data) => {
+            var name = new StringBuilder(128);
+            GetClassName(hwnd, name, name.Capacity);
+            if (!name.ToString().Equals(type, StringComparison.OrdinalIgnoreCase) ||
+                (caption != null && Caption(hwnd).Replace("&","") != caption)) return true;
+            found = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    public static void Text(IntPtr hwnd, string text) {
+        SendMessage(hwnd, 0x000C, IntPtr.Zero, new StringBuilder(text));
+    }
+    public static bool Click(IntPtr hwnd) { return PostMessage(hwnd, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
+}
+'@
+        $handle=[IntPtr]$dialog.Current.NativeWindowHandle
+        $edit=[InstallerControls]::Find($handle,'Edit',$null)
+        if ($edit -eq [IntPtr]::Zero) { throw "Cannot locate the setup path field in the native dialog. See $log." }
+        [InstallerControls]::Text($edit,$directory)
+        if ([InstallerControls]::Caption($edit) -ne $directory) { throw "Setup path field rejected the typed path. See $log." }
+        $install=[InstallerControls]::Find($handle,'Button','Install')
+        if ($install -eq [IntPtr]::Zero -or ![InstallerControls]::Click($install)) { throw "Cannot press the Install button. See $log." }
         $until=[DateTime]::UtcNow.AddSeconds(35)
         $closed=$false
         do {
             $finished=$root.FindFirst($scope::Children,$windowName)
-            if ($finished -and $finished.FindFirst($scope::Descendants,$success)) {
-                $button=$finished.FindFirst($scope::Children,$close)
-                if ($button) {
-                    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                    $closed=$true
-                }
+            if ($finished) {
+                $h=[IntPtr]$finished.Current.NativeWindowHandle
+                $button=[InstallerControls]::Find($h,'Button','Close')
+                if ($button -ne [IntPtr]::Zero) { $closed=[InstallerControls]::Click($button) }
             }
             if (!$closed) { Start-Sleep -Milliseconds 200 }
+        } while(!$closed -and [DateTime]::UtcNow -lt $until)
+        if (!$closed) { Start-Sleep -Milliseconds 200 }
         } while(!$closed -and [DateTime]::UtcNow -lt $until)
         if (!$closed -or !$p.WaitForExit(30000) -or $p.ExitCode -ne 0) { throw "Wizard did not complete. See $log." }
     } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
