@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.20)
+project(FrameShelfWebp LANGUAGES C)
+
+# Keep the decoder in one private DLL with no redistributable prerequisite.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(BUILD_SHARED_LIBS OFF)
+set(WEBP_BUILD_ANIM_UTILS OFF)
+set(WEBP_BUILD_CWEBP OFF)
+set(WEBP_BUILD_DWEBP OFF)
+set(WEBP_BUILD_GIF2WEBP OFF)
+set(WEBP_BUILD_IMG2WEBP OFF)
+set(WEBP_BUILD_VWEBP OFF)
+set(WEBP_BUILD_WEBPINFO OFF)
+set(WEBP_BUILD_WEBPMUX OFF)
+set(WEBP_BUILD_LIBWEBPMUX OFF)
+set(WEBP_BUILD_EXTRAS OFF)
+
+add_subdirectory("${WEBP_SOURCE}" upstream EXCLUDE_FROM_ALL)
+add_library(FrameShelfWebp SHARED frameshelf_webp.c)
+target_include_directories(FrameShelfWebp PRIVATE "${WEBP_SOURCE}/src")
+target_link_libraries(FrameShelfWebp PRIVATE webpdecoder)
+set_target_properties(FrameShelfWebp PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/bin")

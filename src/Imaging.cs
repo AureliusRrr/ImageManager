@@ -17,6 +17,13 @@ namespace FrameShelf {
         }
 
         internal static BitmapSource Decode(string path, int maxEdge, out Size originalSize) {
+            if (!string.Equals(Path.GetExtension(path), ".webp", StringComparison.OrdinalIgnoreCase))
+                return DecodeWithWindows(path, maxEdge, out originalSize);
+            try { return DecodeWithWindows(path, maxEdge, out originalSize); }
+            catch (NotSupportedException) { return WebpFallback.Decode(path, maxEdge, out originalSize); }
+        }
+
+        static BitmapSource DecodeWithWindows(string path, int maxEdge, out Size originalSize) {
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
                 var img = new BitmapImage();
                 img.BeginInit();

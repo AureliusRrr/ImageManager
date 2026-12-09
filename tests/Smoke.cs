@@ -41,9 +41,34 @@ namespace FrameShelf {
             CheckFavoritePreservesWorkflow(output);
             bool checkWebp = args.Length != 3 || args[2] != "--without-webp";
             if (checkWebp) {
-                var webp = Path.Combine(nested, "sample.webp");
-                File.WriteAllBytes(webp, Convert.FromBase64String("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=="));
-                Assert(Imaging.Decode(webp, 0).PixelWidth == 1 && Imaging.Decode(webp, 320).PixelHeight == 1, "WebP viewer and thumbnail decoding");
+                var webpFixtures = new[] {
+                    new { Name = "lossy", Width = 640, Height = 96, Bytes = "UklGRrYAAABXRUJQVlA4IKoAAACQEACdASqAAmAAPm02mUmkIyKhICgAgA2JaW7hdrEe3AfgAAAT2Ae+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyG8AA/v6T3///EM9HqXh///wq3DEMnQAAAAAAAAAAAA==" },
+                    new { Name = "lossless-alpha", Width = 96, Height = 384, Bytes = "UklGRiYAAABXRUJQVlA4TBkAAAAvX8BfEAdQ5FIUqmkBIUHC//cmI/qf9r8/AA==" }
+                };
+                foreach (var fixture in webpFixtures) {
+                    var webp = Path.Combine(nested, fixture.Name + ".webp");
+                    byte[] originalBytes = Convert.FromBase64String(fixture.Bytes);
+                    File.WriteAllBytes(webp, originalBytes);
+                    Size originalSize;
+                    var original = WebpFallback.Decode(webp, 0, out originalSize);
+                    var preview = Imaging.Decode(webp, 320);
+                    Assert(originalSize == new Size(fixture.Width, fixture.Height) &&
+                        original.PixelWidth == fixture.Width && original.PixelHeight == fixture.Height &&
+                        Math.Max(preview.PixelWidth, preview.PixelHeight) == 320, "WebP original and thumbnail size");
+                    if (fixture.Name == "lossless-alpha") {
+                        var pixel = new byte[4];
+                        original.CopyPixels(new Int32Rect(0, 0, 1, 1), pixel, 4, 0);
+                        Assert(pixel.SequenceEqual(new byte[] { 80, 200, 20, 105 }), "WebP preserves transparent BGRA pixels");
+                    }
+                    Assert(originalBytes.SequenceEqual(File.ReadAllBytes(webp)), "WebP decoding never writes the source");
+                    Console.WriteLine("WebP " + fixture.Name + " decoded successfully");
+                }
+                string corrupt = Path.Combine(output, "corrupt.webp");
+                File.WriteAllText(corrupt, "not a WebP file");
+                bool rejected = false;
+                try { Size ignored; WebpFallback.Decode(corrupt, 320, out ignored); }
+                catch (FileFormatException) { rejected = true; }
+                Assert(rejected, "invalid WebP is rejected by the fallback decoder");
             }
             File.Copy(Path.Combine(demo, "study-5.jpg"), Path.Combine(nested, "递归扫描.jpg"));
 
@@ -65,7 +90,7 @@ namespace FrameShelf {
             using (var library = new Library(data)) {
                 library.AddRoot(fixtures);
                 library.Scan(System.Threading.CancellationToken.None);
-                Assert(library.List("recent").Count == names.Length + (checkWebp ? 3 : 2), "initial recursive scan");
+                Assert(library.List("recent").Count == names.Length + (checkWebp ? 4 : 2), "initial recursive scan");
                 string a = library.AddAlbum("壁纸");
                 string b = library.AddAlbum("绘画参考");
                 string first = library.List("recent")[0].Id;

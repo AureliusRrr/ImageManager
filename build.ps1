@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([string]$Compiler, [switch]$SmokeTest, [version]$ReleaseVersion = '1.1.5', [string]$OutputDirectory)
+param([string]$Compiler, [switch]$SmokeTest, [version]$ReleaseVersion = '1.1.6', [string]$OutputDirectory, [switch]$SystemWebpOnly)
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
@@ -48,4 +48,11 @@ if ($env:GITHUB_SHA -match '^[0-9a-fA-F]{40}$') { $information += '+g' + $env:GI
 ))
 & $Compiler /nologo /noconfig @startup /platform:x64 /codepage:65001 /optimize+ "/out:$target" @references "/resource:$root\src\Theme.xaml,Theme.xaml" "/resource:$root\src\Shell.xaml,Shell.xaml" $versionFile @sources
 if ($LASTEXITCODE) { throw "Compilation failed ($LASTEXITCODE)." }
+if (!$SystemWebpOnly) {
+    & (Join-Path $root 'native\webp\build.ps1') -Destination (Split-Path $target)
+} else {
+    foreach ($name in 'FrameShelfWebp.dll','WebP-Notices.txt') {
+        Remove-Item -LiteralPath (Join-Path (Split-Path $target) $name) -Force -ErrorAction SilentlyContinue
+    }
+}
 Write-Output $target

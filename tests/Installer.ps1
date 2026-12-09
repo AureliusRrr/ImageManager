@@ -41,6 +41,10 @@ function CheckInstall($msi,$directory=$defaultDir) {
     Check ((Get-ItemProperty -LiteralPath $key).InstallPath.TrimEnd('\') -eq $directory.TrimEnd('\')) 'installed location recorded'
     Check (Test-Path -LiteralPath (Join-Path $directory 'docs\QuickStart.txt')) 'quick start goes into docs'
     Check (Test-Path -LiteralPath (Join-Path $directory 'samples\Sample.jpg')) 'sample image goes into samples'
+    if ($msi -eq $newer) {
+        Check (Test-Path -LiteralPath (Join-Path $directory 'FrameShelfWebp.dll')) 'WebP decoder is beside the app'
+        Check (Test-Path -LiteralPath (Join-Path $directory 'docs\WebP-Notices.txt')) 'WebP notices are installed'
+    }
     Check (([Diagnostics.FileVersionInfo]::GetVersionInfo($program)).FileVersion -eq ((MsiProperty $msi ProductVersion)+'.0')) 'installed program version'
     $shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut($link)
     Check ($shortcut.TargetPath -eq $program -and (Test-Path $link)) 'Start menu shortcut target'
@@ -50,6 +54,33 @@ function CheckInstall($msi,$directory=$defaultDir) {
     foreach ($ext in 'jpg','jpeg','png','webp'){
         $offers=(Get-Item "HKCU:\Software\Classes\.$ext\OpenWithProgids").GetValueNames()
         Check ($offers -contains 'FrameShelf.Image') "Open With .$ext"
+    }
+}
+# Launch the installed executable from the chosen path, not the build tree.
+function CheckInstalledWebp($directory) {
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $photo = Join-Path $testDir 'alpha.webp'
+    [IO.File]::WriteAllBytes($photo,[Convert]::FromBase64String('UklGRiYAAABXRUJQVlA4TBkAAAAvX8BfEAdQ5FIUqmkBIUHC//cmI/qf9r8/AA=='))
+    $p = Start-Process -FilePath (Join-Path $directory 'FrameShelf.exe') -ArgumentList ('"' + $photo + '"') -PassThru
+    try {
+        $label = '1 / 1  ' + [char]0x00B7 + '  96 ' + [char]0x00D7 + ' 384'
+        $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty,$label)
+        $until = [DateTime]::UtcNow.AddSeconds(25)
+        $shown = $false
+        do {
+            $p.Refresh()
+            if ($p.HasExited) { break }
+            if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
+                $viewer = [Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+                $shown = $null -ne $viewer.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+            }
+            if (!$shown) { Start-Sleep -Milliseconds 200 }
+        } while (!$shown -and [DateTime]::UtcNow -lt $until)
+        Check $shown 'installed viewer opens a transparent WebP with its original dimensions'
+    } finally {
+        if (!$p.HasExited) {
+            if (!$p.CloseMainWindow() -or !$p.WaitForExit(5000)) { $p.Kill(); $p.WaitForExit() }
+        }
     }
 }
 # Exercise the real installer dialog on the interactive Windows CI desktop.
@@ -177,9 +208,12 @@ try {
     RunInstaller '/x' $newCode 'custom-uninstall'
     Check (!(Test-Path -LiteralPath (Join-Path $alternate 'FrameShelf.exe')) -and
         !(Test-Path -LiteralPath (Join-Path $alternate 'docs\QuickStart.txt')) -and
-        !(Test-Path -LiteralPath (Join-Path $alternate 'samples\Sample.jpg'))) 'uninstall removes all packaged files from the chosen folder'
+        !(Test-Path -LiteralPath (Join-Path $alternate 'samples\Sample.jpg')) -and
+        !(Test-Path -LiteralPath (Join-Path $alternate 'FrameShelfWebp.dll')) -and
+        !(Test-Path -LiteralPath (Join-Path $alternate 'docs\WebP-Notices.txt'))) 'uninstall removes all packaged files from the chosen folder'
     InstallThroughWizard $newer $alternate
     CheckInstall $newer $alternate
+    CheckInstalledWebp $alternate
     RunInstaller '/x' $newCode 'wizard-uninstall'
 } finally {
     foreach ($code in @($oldCode,$newCode)) { if($wi.ProductState($code) -eq 5){RunInstaller '/x' $code 'cleanup'} }
