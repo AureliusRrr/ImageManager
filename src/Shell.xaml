@@ -119,7 +119,7 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Grid Margin="0,0,14,0">
         <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="16*" MaxWidth="390"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="16*" MaxWidth="390"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <Grid>
           <TextBox x:Name="SearchBox" Height="36" Padding="33,0,49,0" VerticalContentAlignment="Center"
@@ -151,7 +151,9 @@
             <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" Margin="7,0,0,0" VerticalAlignment="Center"/>
           </StackPanel>
         </Button>
-        <Button x:Name="AddRoot" Grid.Column="3" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
+        <Button x:Name="OpenImage" Grid.Column="3" Margin="8,0,0,0" Content="打开图片"
+                ToolTip="打开图片 (Ctrl+O)" AutomationProperties.Name="打开图片"/>
+        <Button x:Name="AddRoot" Grid.Column="4" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
                 AutomationProperties.Name="添加目录">
           <StackPanel Orientation="Horizontal">
             <Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center"><Canvas Width="20" Height="20"><Path Data="M13,16 H3.5 A1.5,1.5 0 0 1 2,14.5 V5.5 A1.5,1.5 0 0 1 3.5,4 H7 L9,6 H16.5 A1.5,1.5 0 0 1 18,7.5 V10 M15,12 V18 M12,15 H18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox>

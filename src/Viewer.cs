@@ -16,10 +16,24 @@ namespace FrameShelf {
     internal sealed partial class MainWindow {
         readonly SemaphoreSlim fullDecode = new SemaphoreSlim(1);
         CancellationTokenSource pictureRequest, siblingRequest;
-        Task<List<Photo>> siblingTask;
+        readonly HashSet<Task<List<Photo>>> siblingWorkers = new HashSet<Task<List<Photo>>>();
 
         void OpenGalleryPhoto(Photo p) {
             OpenViewer(photos, p, false);
+        }
+
+        string ChooseImage() {
+            var dialog = new Microsoft.Win32.OpenFileDialog {
+                Title = "打开图片", Filter = "图片|*.png;*.jpg;*.jpeg;*.webp",
+                CheckFileExists = true, Multiselect = false
+            };
+            return dialog.ShowDialog(this) == true ? dialog.FileName : null;
+        }
+
+        void OpenImage() {
+            if (position >= 0 || closing || batchActive || restoring) return;
+            string path = pickImage();
+            if (!string.IsNullOrEmpty(path)) OpenExternal(path);
         }
 
         void OpenExternal(string suppliedPath) {
@@ -34,7 +48,7 @@ namespace FrameShelf {
             using (var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
                 siblingRequest = request;
                 var token = request.Token;
-                siblingTask = Task.Run(() => {
+                var worker = Task.Run(() => {
                     var paths = new List<string> { first.FilePath };
                     foreach (var path in Directory.EnumerateFiles(Path.GetDirectoryName(first.FilePath))) {
                         token.ThrowIfCancellationRequested();
@@ -52,10 +66,11 @@ namespace FrameShelf {
                     }
                     return items;
                 }, token);
+                siblingWorkers.Add(worker);
                 try {
                     // Keep initial viewer setup separate from the filmstrip update even for tiny folders.
                     await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
-                    var items = await siblingTask;
+                    var items = await worker;
                     if (token.IsCancellationRequested || closing || !external || items.Count <= 1) return;
                     // Keep the displayed photo and its favorite state, zoom and ongoing decode.
                     var current = Current;
@@ -72,7 +87,10 @@ namespace FrameShelf {
                 } catch (OperationCanceledException) { }
                 catch (IOException) { /* The explicitly opened photo remains usable. */ }
                 catch (UnauthorizedAccessException) { }
-                finally { siblingRequest = null; siblingTask = null; }
+                finally {
+                    siblingWorkers.Remove(worker);
+                    if (ReferenceEquals(siblingRequest, request)) siblingRequest = null;
+                }
             }
         }
 
@@ -229,6 +247,8 @@ namespace FrameShelf {
                 else if (e.Key == Key.End) { if (!loadingFavorite) ShowPhoto(sequence.Count - 1); }
                 else if (e.Key == Key.D0 && Keyboard.Modifiers == ModifierKeys.Control) ResetZoom();
                 else return;
+            } else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) {
+                ReportErrors(OpenImage);
             } else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) {
                 searchBox.Focus();
                 searchBox.SelectAll();

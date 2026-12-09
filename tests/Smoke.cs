@@ -106,9 +106,18 @@ namespace FrameShelf {
                                 await WaitFor(() => library.ByPath(externalPath)?.Favorite == true && ((Button)shell.FindName("Heart")).IsEnabled, "external favorite is added");
                                 external.Close(); external.WaitForWork();
                                 using(var settingsLibrary=new Library(Path.Combine(output,"settings-library"))) {
-                                    var settingsWindow=new MainWindow(settingsLibrary,null,backupFolder) {ShowInTaskbar=false,ShowActivated=false};
+                                    var settingsWindow=new MainWindow(settingsLibrary,null,backupFolder, () => neighbor) {ShowInTaskbar=false,ShowActivated=false};
                                     settingsWindow.Show();
                                     try {
+                                        var settingsShell = (Grid)settingsWindow.Content;
+                                        var viewer = (Grid)settingsShell.FindName("ViewerPage");
+                                        Click((Button)settingsShell.FindName("OpenImage"));
+                                        await WaitFor(() => viewer.IsVisible && ((Image)settingsShell.FindName("FullImage")).Source != null,
+                                            "the gallery Open Image button opens the chosen file");
+                                        Assert(((TextBlock)settingsShell.FindName("ImageName")).Text == Path.GetFileName(neighbor)
+                                            && settingsLibrary.ByPath(neighbor) == null, "opening a file from the gallery does not import it");
+                                        Press((Grid)settingsShell.FindName("CanvasArea"), Key.Escape);
+                                        await WaitFor(() => !viewer.IsVisible, "the opened image returns to the gallery");
                                         string feed=Path.Combine(output,"版本发布");
                                         var next=new Version(ReleaseSource.Current.Major,ReleaseSource.Current.Minor,ReleaseSource.Current.Build+1);
                                         File.WriteAllText(Path.Combine(feed,ReleaseSource.IndexName),next.ToString());
