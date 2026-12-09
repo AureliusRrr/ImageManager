@@ -72,19 +72,24 @@ function InstallThroughWizard($msi,$directory) {
     }
     try {
         $dialog=WaitElement $root $windowName $scope::Children 'setup dialog'
-        $editType=[System.Windows.Automation.PropertyCondition]::new($types::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
-        $edit=WaitElement $dialog $editType $scope::Descendants 'installation path field'
-        $edit.SetFocus()
-        $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($directory)
+        # MSI PathEdit is a special native control and may not expose UIA's Edit pattern.
+        # The authored dialog focuses it first; type a new absolute path as a user would.
+        Add-Type -AssemblyName System.Windows.Forms
+        $dialog.SetFocus()
+        [System.Windows.Forms.SendKeys]::SendWait('{HOME}+{END}')
+        Set-Clipboard -Value $directory
+        [System.Windows.Forms.SendKeys]::SendWait('^v')
+        [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
         $install=[System.Windows.Automation.PropertyCondition]::new($types::NameProperty,'Install')
         (WaitElement $dialog $install $scope::Descendants 'Install button').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $success=[System.Windows.Automation.PropertyCondition]::new($types::NameProperty,'FrameShelf setup is complete.')
         $close=[System.Windows.Automation.PropertyCondition]::new($types::NameProperty,'Close')
         $until=[DateTime]::UtcNow.AddSeconds(35)
         $closed=$false
         do {
             $finished=$root.FindFirst($scope::Children,$windowName)
-            if ($finished) {
-                $button=$finished.FindFirst($scope::Descendants,$close)
+            if ($finished -and $finished.FindFirst($scope::Descendants,$success)) {
+                $button=$finished.FindFirst($scope::Children,$close)
                 if ($button) {
                     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
                     $closed=$true
@@ -115,7 +120,7 @@ try {
         Check (!$k -or $k.GetValueNames() -notcontains 'FrameShelf.Image') "uninstall removes .$ext registration"
     }
     Check ([IO.File]::ReadAllText($marker) -eq 'preserve') 'uninstall retains user data'
-    $alternate=Join-Path $env:TEMP ('FrameShelf Custom '+[guid]::NewGuid().ToString('N'))
+    $alternate=Join-Path $(if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }) ('FrameShelf Custom '+[guid]::NewGuid().ToString('N'))
     InstallThroughWizard $older $alternate
     CheckInstall $older $alternate
     Check (!(Test-Path -LiteralPath $program)) 'custom install does not use the default folder'

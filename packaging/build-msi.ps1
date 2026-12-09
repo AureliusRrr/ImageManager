@@ -121,7 +121,7 @@ Table InstallExecuteSequence $seqColumns $seqTypes Action (@('FindRelatedProduct
 Table AdminExecuteSequence $seqColumns $seqTypes Action ($cost + @('InstallValidate||1400','InstallInitialize||1500','InstallAdminPackage||3900','InstallFiles||4000','InstallFinalize||6600'))
 
 Table Dialog 'Dialog|HCentering|VCentering|Width|Height|Attributes|Title|Control_First|Control_Default|Control_Cancel' 's72|i2|i2|i2|i2|i4|l128|s50|S50|S50' Dialog @(
-    'Welcome|50|50|340|216|3|FrameShelf Setup|Drive|Install|Cancel',
+    'Welcome|50|50|340|216|3|FrameShelf Setup|Folder|Install|Cancel',
     'Finished|50|50|300|100|3|FrameShelf Setup|Close|Close|Close'
 )
 Table Control 'Dialog_|Control|Type|X|Y|Width|Height|Attributes|Property|Text|Control_Next|Help' 's72|s50|s20|i2|i2|i2|i2|i4|S50|L0|S50|L50' 'Dialog_|Control' @(
