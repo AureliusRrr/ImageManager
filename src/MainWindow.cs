@@ -133,6 +133,11 @@ namespace FrameShelf {
             stage.LostMouseCapture += (s, e) => { drag = null; };
             stage.SizeChanged += (s, e) => ClampPan();
             PreviewKeyDown += HandleKeys;
+            AllowDrop = true;
+            PreviewDragEnter += PreviewImageDrop;
+            PreviewDragOver += PreviewImageDrop;
+            PreviewDragLeave += (s, e) => ShowDropHint(false);
+            PreviewDrop += ReceiveImageDrop;
             SystemEvents.UserPreferenceChanged += OnThemeChanged;
             SourceInitialized += (s, e) => Theme.ApplyFrame(this);
             Closed += (s, e) => {

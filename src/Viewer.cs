@@ -30,10 +30,47 @@ namespace FrameShelf {
             return dialog.ShowDialog(this) == true ? dialog.FileName : null;
         }
 
+        bool CanOpenFromGallery { get { return position < 0 && !closing && !batchActive && !restoring; } }
+
         void OpenImage() {
-            if (position >= 0 || closing || batchActive || restoring) return;
+            if (!CanOpenFromGallery) return;
             string path = pickImage();
             if (!string.IsNullOrEmpty(path)) OpenExternal(path);
+        }
+
+        internal static string GetDropImage(IDataObject data) {
+            if (!data.GetDataPresent(DataFormats.FileDrop, false)) return null;
+            var paths = data.GetData(DataFormats.FileDrop, false) as string[];
+            return paths != null && paths.Length == 1 && !string.IsNullOrWhiteSpace(paths[0]) &&
+                Library.Supported(paths[0]) ? paths[0] : null;
+        }
+
+        void ShowDropHint(bool show) {
+            Find<Border>("ImageDropHint").Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void PreviewImageDrop(object sender, DragEventArgs e) {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop, false)) return;
+            bool accepted = CanOpenFromGallery && (e.AllowedEffects & DragDropEffects.Copy) != 0 && GetDropImage(e.Data) != null;
+            ShowDropHint(accepted);
+            e.Effects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        void ReceiveImageDrop(object sender, DragEventArgs e) {
+            ShowDropHint(false);
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop, false)) return;
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            if (!CanOpenFromGallery || (e.AllowedEffects & DragDropEffects.Copy) == 0) return;
+            if (OpenDroppedImage(e.Data)) e.Effects = DragDropEffects.Copy;
+        }
+
+        internal bool OpenDroppedImage(IDataObject data) {
+            string path = CanOpenFromGallery ? GetDropImage(data) : null;
+            if (path == null) return false;
+            ReportErrors(() => OpenExternal(path));
+            return position >= 0;
         }
 
         void OpenExternal(string suppliedPath) {

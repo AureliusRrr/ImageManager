@@ -119,6 +119,19 @@ namespace FrameShelf {
                                             && settingsLibrary.ByPath(neighbor) == null, "opening a file from the gallery does not import it");
                                         Press((Grid)settingsShell.FindName("CanvasArea"), Key.Escape);
                                         await WaitFor(() => !viewer.IsVisible, "the opened image returns to the gallery");
+                                        var many = new DataObject(DataFormats.FileDrop, new[] { neighbor, externalPath });
+                                        var unsupported = new DataObject(DataFormats.FileDrop, new[] { Path.Combine(outsideFolder, "not-an-image.txt") });
+                                        var text = new DataObject(DataFormats.UnicodeText, neighbor);
+                                        Assert(!settingsWindow.OpenDroppedImage(many) && !settingsWindow.OpenDroppedImage(unsupported)
+                                            && !settingsWindow.OpenDroppedImage(text) && !viewer.IsVisible, "drop rejects multiple files, unsupported files and plain text");
+                                        var one = new DataObject(DataFormats.FileDrop, new[] { externalPath });
+                                        Assert(settingsWindow.OpenDroppedImage(one), "drop opens one supported image");
+                                        await WaitFor(() => viewer.IsVisible && ((Image)settingsShell.FindName("FullImage")).Source != null,
+                                            "dropped image is decoded in the viewer");
+                                        Assert(((TextBlock)settingsShell.FindName("ImageName")).Text == Path.GetFileName(externalPath)
+                                            && settingsLibrary.ByPath(externalPath) == null, "dropping an image does not import it");
+                                        Press((Grid)settingsShell.FindName("CanvasArea"), Key.Escape);
+                                        await WaitFor(() => !viewer.IsVisible, "the dropped image returns to the gallery");
                                         string feed=Path.Combine(output,"版本发布");
                                         var next=new Version(ReleaseSource.Current.Major,ReleaseSource.Current.Minor,ReleaseSource.Current.Build+1);
                                         File.WriteAllText(Path.Combine(feed,ReleaseSource.IndexName),next.ToString());
