@@ -3,6 +3,7 @@ using System.IO;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media.Imaging;
+using System.Windows.Media;
 using System.Windows.Controls;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,18 +16,57 @@ namespace FrameShelf {
                 var img = new BitmapImage();
                 img.BeginInit();
                 img.CacheOption = BitmapCacheOption.OnLoad;
-                if (maxEdge > 0) {
+                bool jpeg = IsJpeg(path);
+                ushort orientation = 1;
+                if (maxEdge > 0 || jpeg) {
                     var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.OnDemand).Frames[0];
-                    if (frame.PixelWidth >= frame.PixelHeight && frame.PixelWidth > maxEdge) img.DecodePixelWidth = maxEdge;
-                    if (frame.PixelHeight > frame.PixelWidth && frame.PixelHeight > maxEdge) img.DecodePixelHeight = maxEdge;
+                    if (maxEdge > 0) {
+                        if (frame.PixelWidth >= frame.PixelHeight && frame.PixelWidth > maxEdge) img.DecodePixelWidth = maxEdge;
+                        if (frame.PixelHeight > frame.PixelWidth && frame.PixelHeight > maxEdge) img.DecodePixelHeight = maxEdge;
+                    }
+                    if (jpeg) orientation = JpegOrientation(frame);
                     stream.Position = 0;
                 }
                 img.StreamSource = stream;
                 img.EndInit();
                 img.Freeze();
-                return img;
+                return OrientJpeg(img, orientation);
             }
         }
+
+        static bool IsJpeg(string path) {
+            string ext = Path.GetExtension(path);
+            return ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase);
+        }
+
+        static ushort JpegOrientation(BitmapFrame frame) {
+            try {
+                var metadata = frame.Metadata as BitmapMetadata;
+                if (metadata?.GetQuery("/app1/ifd/{ushort=274}") is ushort value) return value;
+            } catch (NotSupportedException) { }
+              catch (ArgumentException) { }
+              catch (FileFormatException) { }
+              catch (System.Runtime.InteropServices.COMException) { }
+            return 1;
+        }
+
+        static BitmapSource OrientJpeg(BitmapSource source, ushort orientation) {
+            Matrix matrix;
+            switch (orientation) {
+                case 2: matrix = new Matrix(-1, 0, 0, 1, 0, 0); break;
+                case 3: matrix = new Matrix(-1, 0, 0, -1, 0, 0); break;
+                case 4: matrix = new Matrix(1, 0, 0, -1, 0, 0); break;
+                case 5: matrix = new Matrix(0, 1, 1, 0, 0, 0); break;
+                case 6: matrix = new Matrix(0, 1, -1, 0, 0, 0); break;
+                case 7: matrix = new Matrix(0, -1, -1, 0, 0, 0); break;
+                case 8: matrix = new Matrix(0, -1, 1, 0, 0, 0); break;
+                default: return source;
+            }
+            var rotated = new TransformedBitmap(source, new MatrixTransform(matrix));
+            rotated.Freeze();
+            return rotated;
+        }
+
         static BitmapSource ReadCachedThumbnail(string path) {
             try { return File.Exists(path) ? Decode(path, 320) : null; }
             catch (IOException) { return null; }
@@ -42,12 +82,14 @@ namespace FrameShelf {
             string directory = Path.Combine(cacheRoot, photo.Id);
             string stamp = photo.Stamp.ToString(CultureInfo.InvariantCulture);
             string size = photo.Size.ToString(CultureInfo.InvariantCulture);
-            string cache = Path.Combine(directory, stamp + "-" + size + ".png");
+            string former = Path.Combine(directory, stamp + "-" + size + ".png");
+            string cache = IsJpeg(photo.FilePath) ? Path.Combine(directory, stamp + "-" + size + "-exif.png") : former;
             var cached = ReadCachedThumbnail(cache);
             if (cached != null) return cached;
             // The legacy name does not include size. Use it only to preserve previews
             // of missing originals; available originals upgrade once on demand.
-            if (photo.Missing) return ReadCachedThumbnail(Path.Combine(cacheRoot, photo.Id + "-" + stamp + ".png"));
+            if (photo.Missing) return ReadCachedThumbnail(former) ??
+                ReadCachedThumbnail(Path.Combine(cacheRoot, photo.Id + "-" + stamp + ".png"));
 
             token.ThrowIfCancellationRequested();
             BitmapSource decoded = Decode(photo.FilePath, 320);
@@ -73,6 +115,7 @@ namespace FrameShelf {
                         CultureInfo.InvariantCulture, out previousStamp) && previousStamp < photo.Stamp)
                         File.Delete(previous);
                 }
+                if (cache != former) File.Delete(former);
                 File.Delete(Path.Combine(cacheRoot, photo.Id + "-" + stamp + ".png"));
             } catch (IOException) { }
               catch (UnauthorizedAccessException) { }

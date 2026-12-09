@@ -36,6 +36,7 @@ namespace FrameShelf {
             png.Frames.Add(BitmapFrame.Create(Imaging.Decode(Path.Combine(demo, "study-3.jpg"), 160)));
             using (var file = File.Create(Path.Combine(fixtures, "sample.png"))) png.Save(file);
             CheckThumbnailDimensions(output);
+            CheckJpegOrientation(output);
             CheckThumbnailCache(output);
             CheckFavoritePreservesWorkflow(output);
             bool checkWebp = args.Length != 3 || args[2] != "--without-webp";
@@ -173,6 +174,42 @@ namespace FrameShelf {
             var thumb = Imaging.Decode(path, 320);
             Assert(thumb.PixelHeight == 320 && thumb.PixelWidth == 20, "portrait thumbnail constrains its long edge and keeps aspect ratio");
             Assert(Imaging.Decode(path, 0).PixelHeight == 1280, "large viewer decodes the original resolution");
+        }
+
+        static void CheckJpegOrientation(string output) {
+            // Eight orientations on asymmetric luminance quadrants; both dimensions and flips matter.
+            const int width = 640, height = 480;
+            byte[] pixels = new byte[width * height];
+            byte[] shades = { 32, 82, 163, 227 };
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                    pixels[y * width + x] = shades[(y < height / 2 ? 0 : 2) + (x < width / 2 ? 0 : 1)];
+            var source = BitmapSource.Create(width, height, 96, 96, PixelFormats.Gray8, null, pixels, width);
+            int[,] cornerOrder = {{0,1,2,3},{1,0,3,2},{3,2,1,0},{2,3,0,1},{0,2,1,3},{2,0,3,1},{3,1,2,0},{1,3,0,2}};
+            for (ushort orientation = 1; orientation <= 8; orientation++) {
+                string path = Path.Combine(output, "exif-" + orientation + ".jpg");
+                var metadata = new BitmapMetadata("jpg");
+                metadata.SetQuery("/app1/ifd/{ushort=274}", orientation);
+                var encoder = new JpegBitmapEncoder { QualityLevel = 95 };
+                encoder.Frames.Add(BitmapFrame.Create(source, null, metadata, null));
+                using (var file = File.Create(path)) encoder.Save(file);
+                var original = Sha256(path);
+                foreach (int edge in new[] { 0, 320 }) {
+                    var bitmap = new FormatConvertedBitmap(Imaging.Decode(path, edge), PixelFormats.Gray8, null, 0);
+                    int longSide = edge == 0 ? width : edge, shortSide = edge == 0 ? height : 240;
+                    Assert(bitmap.PixelWidth == (orientation >= 5 ? shortSide : longSide)
+                        && bitmap.PixelHeight == (orientation >= 5 ? longSide : shortSide), "EXIF dimensions " + orientation + " at " + edge);
+                    var pixel = new byte[1];
+                    for (int corner = 0; corner < 4; corner++) {
+                        int x = bitmap.PixelWidth * (corner % 2 == 0 ? 1 : 3) / 4;
+                        int y = bitmap.PixelHeight * (corner < 2 ? 1 : 3) / 4;
+                        bitmap.CopyPixels(new Int32Rect(x, y, 1, 1), pixel, 1, 0);
+                        Assert(Math.Abs(pixel[0] - shades[cornerOrder[orientation - 1, corner]]) <= 6,
+                            "EXIF corner " + corner + " maps correctly in orientation " + orientation + " at " + edge);
+                    }
+                }
+                Assert(original.SequenceEqual(Sha256(path)), "EXIF display leaves the original JPEG untouched");
+            }
         }
 
         static void CheckThumbnailCache(string output) {
