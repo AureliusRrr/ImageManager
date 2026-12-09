@@ -19,7 +19,8 @@ function MsiProperty($path,$property) {
 $oldCode=MsiProperty $older ProductCode
 $newCode=MsiProperty $newer ProductCode
 if((MsiProperty $older UpgradeCode) -ne $upgradeCode -or (MsiProperty $newer UpgradeCode) -ne $upgradeCode -or $oldCode -eq $newCode){throw 'Expected two distinct FrameShelf versions.'}
-$program=Join-Path $env:LOCALAPPDATA 'Programs\FrameShelf\FrameShelf.exe'
+$defaultDir=Join-Path $env:LOCALAPPDATA 'Programs\FrameShelf'
+$program=Join-Path $defaultDir 'FrameShelf.exe'
 $link=Join-Path ([Environment]::GetFolderPath('Programs')) 'FrameShelf.lnk'
 $key='HKCU:\Software\FrameShelf\Install'
 $data=Join-Path $env:LOCALAPPDATA 'FrameShelf'
@@ -35,7 +36,11 @@ function RunInstaller($action,$target,$name,$expected=0) {
     if($p.ExitCode -ne $expected){throw "$name exited $($p.ExitCode); see $log"}
 }
 function Check($ok,$name){if(!$ok){throw "Failed: $name"}; Write-Output "OK $name"}
-function CheckInstall($msi) {
+function CheckInstall($msi,$directory=$defaultDir) {
+    $program = Join-Path $directory 'FrameShelf.exe'
+    Check ((Get-ItemProperty -LiteralPath $key).InstallPath.TrimEnd('\') -eq $directory.TrimEnd('\')) 'installed location recorded'
+    Check (Test-Path -LiteralPath (Join-Path $directory 'docs\QuickStart.txt')) 'quick start goes into docs'
+    Check (Test-Path -LiteralPath (Join-Path $directory 'samples\Sample.jpg')) 'sample image goes into samples'
     Check (([Diagnostics.FileVersionInfo]::GetVersionInfo($program)).FileVersion -eq ((MsiProperty $msi ProductVersion)+'.0')) 'installed program version'
     $shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut($link)
     Check ($shortcut.TargetPath -eq $program -and (Test-Path $link)) 'Start menu shortcut target'
@@ -47,6 +52,50 @@ function CheckInstall($msi) {
         Check ($offers -contains 'FrameShelf.Image') "Open With .$ext"
     }
 }
+# Exercise the real installer dialog on the interactive Windows CI desktop.
+function InstallThroughWizard($msi,$directory) {
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+    $log=Join-Path $testDir 'wizard.log'
+    $p=Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/i ""$msi"" /qf /norestart /l*v ""$log""" -PassThru
+    $types=[System.Windows.Automation.AutomationElement]
+    $scope=[System.Windows.Automation.TreeScope]
+    $root=$types::RootElement
+    $windowName=[System.Windows.Automation.PropertyCondition]::new($types::NameProperty,'FrameShelf Setup')
+    function WaitElement($parent,$condition,$treeScope,$description) {
+        $until=[DateTime]::UtcNow.AddSeconds(30)
+        do {
+            $result=$parent.FindFirst($treeScope,$condition)
+            if ($result) { return $result }
+            Start-Sleep -Milliseconds 200
+        } while([DateTime]::UtcNow -lt $until)
+        throw "Cannot find $description. See $log."
+    }
+    try {
+        $dialog=WaitElement $root $windowName $scope::Children 'setup dialog'
+        $editType=[System.Windows.Automation.PropertyCondition]::new($types::ControlTypeProperty,[System.Windows.Automation.ControlType]::Edit)
+        $edit=WaitElement $dialog $editType $scope::Descendants 'installation path field'
+        $edit.SetFocus()
+        $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($directory)
+        $install=[System.Windows.Automation.PropertyCondition]::new($types::NameProperty,'Install')
+        (WaitElement $dialog $install $scope::Descendants 'Install button').GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $close=[System.Windows.Automation.PropertyCondition]::new($types::NameProperty,'Close')
+        $until=[DateTime]::UtcNow.AddSeconds(35)
+        $closed=$false
+        do {
+            $finished=$root.FindFirst($scope::Children,$windowName)
+            if ($finished) {
+                $button=$finished.FindFirst($scope::Descendants,$close)
+                if ($button) {
+                    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    $closed=$true
+                }
+            }
+            if (!$closed) { Start-Sleep -Milliseconds 200 }
+        } while(!$closed -and [DateTime]::UtcNow -lt $until)
+        if (!$closed -or !$p.WaitForExit(30000) -or $p.ExitCode -ne 0) { throw "Wizard did not complete. See $log." }
+    } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
+}
+
 $marker=Join-Path $data ('installer-test-'+[guid]::NewGuid().ToString('N')+'.txt')
 try {
     RunInstaller '/i' $older 'baseline'
@@ -66,6 +115,17 @@ try {
         Check (!$k -or $k.GetValueNames() -notcontains 'FrameShelf.Image') "uninstall removes .$ext registration"
     }
     Check ([IO.File]::ReadAllText($marker) -eq 'preserve') 'uninstall retains user data'
+    $alternate=Join-Path $env:TEMP ('FrameShelf Custom '+[guid]::NewGuid().ToString('N'))
+    InstallThroughWizard $older $alternate
+    CheckInstall $older $alternate
+    Check (!(Test-Path -LiteralPath $program)) 'custom install does not use the default folder'
+    RunInstaller '/i' $newer 'custom-upgrade'
+    CheckInstall $newer $alternate
+    Check ([IO.File]::ReadAllText($marker) -eq 'preserve') 'custom folder upgrade retains user data'
+    RunInstaller '/x' $newCode 'custom-uninstall'
+    Check (!(Test-Path -LiteralPath (Join-Path $alternate 'FrameShelf.exe')) -and
+        !(Test-Path -LiteralPath (Join-Path $alternate 'docs\QuickStart.txt')) -and
+        !(Test-Path -LiteralPath (Join-Path $alternate 'samples\Sample.jpg'))) 'uninstall removes all packaged files from the chosen folder'
 } finally {
     foreach ($code in @($oldCode,$newCode)) { if($wi.ProductState($code) -eq 5){RunInstaller '/x' $code 'cleanup'} }
     if([IO.File]::Exists($marker)){[IO.File]::Delete($marker)}

@@ -10,8 +10,21 @@ $exe = Join-Path $work 'FrameShelf.exe'
 $packageName = "FrameShelf-$ReleaseVersion-x64.msi"
 $msi = Join-Path $work $packageName
 $cab = Join-Path $work 'payload.cab'
-& "$env:SystemRoot\System32\makecab.exe" $exe $cab
-if ($LASTEXITCODE) { throw "makecab failed ($LASTEXITCODE)." }
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'content\QuickStart.txt') -Destination $work
+Copy-Item -LiteralPath (Join-Path $root 'prototype\art\study-1.jpg') -Destination (Join-Path $work 'Sample.jpg')
+$files = @(
+    @{ Key = 'FrameShelf.exe'; Name = 'FrameShelf.exe'; Component = 'Application'; Version = "$ReleaseVersion.0" },
+    @{ Key = 'QuickStart'; Name = 'QuickStart.txt'; Component = 'QuickStart'; Version = '' },
+    @{ Key = 'Sample'; Name = 'Sample.jpg'; Component = 'Sample'; Version = '' }
+)
+$ddf = @('.OPTION EXPLICIT','.Set CabinetNameTemplate=payload.cab','.Set DiskDirectoryTemplate=.','.Set Cabinet=ON','.Set Compress=ON')
+$ddf += $files | ForEach-Object { '"' + $_.Name + '" "' + $_.Key + '"' }
+[IO.File]::WriteAllLines((Join-Path $work 'payload.ddf'), [string[]]$ddf, [Text.Encoding]::ASCII)
+Push-Location -LiteralPath $work
+try {
+    & "$env:SystemRoot\System32\makecab.exe" /F payload.ddf
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $cab)) { throw "makecab failed ($LASTEXITCODE)." }
+} finally { Pop-Location }
 
 # Standard Windows Installer tables, authored as tab-separated IDT files.
 function Table($name,$columns,$types,$keys,[string[]]$rows) {
@@ -31,22 +44,27 @@ $component = '{9ED7EBA9-C3CC-43CE-9BEC-DACA52F4E437}'
 
 Table Property 'Property|Value' 's72|l0' 'Property' @(
     'ProductName|FrameShelf','Manufacturer|FrameShelf','ProductLanguage|1033',"ProductCode|$product",
-    "ProductVersion|$ReleaseVersion","UpgradeCode|$upgrade",'INSTALLLEVEL|1','SecureCustomProperties|OLDPRODUCTS;NEWERPRODUCTS'
+    "ProductVersion|$ReleaseVersion","UpgradeCode|$upgrade",'INSTALLLEVEL|1','SecureCustomProperties|OLDPRODUCTS;NEWERPRODUCTS;INSTALLDIR'
 )
 Table Directory 'Directory|Directory_Parent|DefaultDir' 's72|S72|l255' 'Directory' @(
     'TARGETDIR||SourceDir','LocalAppDataFolder|TARGETDIR|.','ProgramsDir|LocalAppDataFolder|Programs',
-    'INSTALLDIR|ProgramsDir|FrameShelf','ProgramMenuFolder|TARGETDIR|.'
+    'INSTALLDIR|ProgramsDir|FrameShelf','ProgramMenuFolder|TARGETDIR|.',
+    'DOCSDIR|INSTALLDIR|docs','SAMPLESDIR|INSTALLDIR|samples'
 )
 Table Component 'Component|ComponentId|Directory_|Attributes|Condition|KeyPath' 's72|S38|s72|i2|S255|S72' 'Component' @(
-    "Application|$component|INSTALLDIR|260||InstallVersion"
+    "Application|$component|INSTALLDIR|260||InstallVersion",
+    'QuickStart|{3641C065-8A74-42B2-8751-667E8D272EEF}|DOCSDIR|260||DocsInstalled',
+    'Sample|{42FF8670-1A2B-4612-99D6-FC82EACD2019}|SAMPLESDIR|260||SampleInstalled'
 )
 Table Feature 'Feature|Feature_Parent|Title|Description|Display|Level|Directory_|Attributes' 's38|S38|L64|L255|I2|i2|S72|i2' 'Feature' @('Main||FrameShelf||1|1|INSTALLDIR|0')
-Table FeatureComponents 'Feature_|Component_' 's38|s72' 'Feature_|Component_' @('Main|Application')
-$size = (Get-Item -LiteralPath $exe).Length
-Table File 'File|Component_|FileName|FileSize|Version|Language|Attributes|Sequence' 's72|s72|l255|i4|S72|S20|I2|i2' 'File' @(
-    "FrameShelf.exe|Application|FrameShelf.exe|$size|$ReleaseVersion.0||512|1"
-)
-Table Media 'DiskId|LastSequence|DiskPrompt|Cabinet|VolumeLabel|Source' 'i2|i4|L64|S255|S32|S72' 'DiskId' @('1|1||#payload.cab||')
+Table FeatureComponents 'Feature_|Component_' 's38|s72' 'Feature_|Component_' @('Main|Application','Main|QuickStart','Main|Sample')
+$fileRows = for ($i = 0; $i -lt $files.Count; $i++) {
+    $file = $files[$i]
+    $size = (Get-Item -LiteralPath (Join-Path $work $file.Name)).Length
+    "$($file.Key)|$($file.Component)|$($file.Name)|$size|$($file.Version)||512|$($i + 1)"
+}
+Table File 'File|Component_|FileName|FileSize|Version|Language|Attributes|Sequence' 's72|s72|l255|i4|S72|S20|I2|i2' 'File' $fileRows
+Table Media 'DiskId|LastSequence|DiskPrompt|Cabinet|VolumeLabel|Source' 'i2|i4|L64|S255|S32|S72' 'DiskId' @("1|$($files.Count)||#payload.cab||")
 Table Shortcut 'Shortcut|Directory_|Name|Component_|Target|Arguments|Description|Hotkey|Icon_|IconIndex|ShowCmd|WkDir' 's72|s72|l128|s72|s72|S255|L255|I2|S72|I2|I2|S72' 'Shortcut' @(
     'StartMenu|ProgramMenuFolder|FrameShelf|Application|[#FrameShelf.exe]||FrameShelf Image Library||||1|INSTALLDIR'
 )
@@ -59,6 +77,9 @@ $cmd = '"[#FrameShelf.exe]" "%1"'
 $reg = @(
     "InstallVersion|1|$install|Version|[ProductVersion]|Application",
     "PackagePath|1|$install|PackagePath|[OriginalDatabase]|Application",
+    "InstallPath|1|$install|InstallPath|[INSTALLDIR]|Application",
+    "DocsInstalled|1|$install|DocsInstalled|1|QuickStart",
+    "SampleInstalled|1|$install|SampleInstalled|1|Sample",
     "Friendly|1|$app|FriendlyAppName|FrameShelf|Application",
     "Open|1|$app\shell\open\command||$cmd|Application",
     "TypeName|1|$prog||FrameShelf Image|Application",
@@ -74,6 +95,10 @@ foreach ($ext in 'png','jpg','jpeg','webp') {
     $reg += "Assoc_$ext|1|$cap\FileAssociations|.$ext|FrameShelf.Image|Application"
 }
 Table Registry 'Registry|Root|Key|Name|Value|Component_' 's72|i2|l255|L255|L0|s72' 'Registry' $reg
+# Remember the chosen folder for major upgrades and maintenance, without overriding an explicit INSTALLDIR.
+Table RegLocator 'Signature_|Root|Key|Name|Type' 's72|i2|s255|S255|I2' 'Signature_' @("PriorInstall|1|$install|InstallPath|18")
+Table AppSearch 'Property|Signature_' 's72|s72' 'Property|Signature_' @('PRIORINSTALLDIR|PriorInstall')
+Table CustomAction 'Action|Type|Source|Target' 's72|i2|S72|L255' 'Action' @('RememberInstallDir|51|INSTALLDIR|[PRIORINSTALLDIR]')
 Table Upgrade 'UpgradeCode|VersionMin|VersionMax|Language|Attributes|Remove|ActionProperty' 's38|S20|S20|S255|i4|S255|s72' 'UpgradeCode|VersionMin|VersionMax|Language|Attributes' @(
     "$upgrade||$ReleaseVersion||0||OLDPRODUCTS",
     "$upgrade|$ReleaseVersion|||2||NEWERPRODUCTS"
@@ -85,7 +110,7 @@ Table LaunchCondition 'Condition|Description' 's255|l255' 'Condition' @(
 $seqColumns = 'Action|Condition|Sequence'
 $seqTypes = 's72|S255|I2'
 $cost = @('CostInitialize||800','FileCost||900','CostFinalize||1000')
-Table InstallExecuteSequence $seqColumns $seqTypes Action (@('FindRelatedProducts||25','LaunchConditions||100','ValidateProductID||700') + $cost + @(
+Table InstallExecuteSequence $seqColumns $seqTypes Action (@('FindRelatedProducts||25','AppSearch||50','RememberInstallDir|PRIORINSTALLDIR AND NOT INSTALLDIR|75','LaunchConditions||100','ValidateProductID||700') + $cost + @(
     'InstallValidate||1400','InstallInitialize||1500','RemoveExistingProducts|OLDPRODUCTS|1501','ProcessComponents||1600',
     'UnpublishFeatures||1800','RemoveRegistryValues||2600','RemoveShortcuts||3200','RemoveFiles||3500',
     'InstallFiles||4000','CreateShortcuts||4500','WriteRegistryValues||5000','RegisterUser||6000','RegisterProduct||6100',
@@ -94,20 +119,25 @@ Table InstallExecuteSequence $seqColumns $seqTypes Action (@('FindRelatedProduct
 Table AdminExecuteSequence $seqColumns $seqTypes Action ($cost + @('InstallValidate||1400','InstallInitialize||1500','InstallAdminPackage||3900','InstallFiles||4000','InstallFinalize||6600'))
 
 Table Dialog 'Dialog|HCentering|VCentering|Width|Height|Attributes|Title|Control_First|Control_Default|Control_Cancel' 's72|i2|i2|i2|i2|i4|l128|s50|S50|S50' Dialog @(
-    'Welcome|50|50|300|112|3|FrameShelf Setup|Install|Install|Cancel',
+    'Welcome|50|50|340|216|3|FrameShelf Setup|Drive|Install|Cancel',
     'Finished|50|50|300|100|3|FrameShelf Setup|Close|Close|Close'
 )
 Table Control 'Dialog_|Control|Type|X|Y|Width|Height|Attributes|Property|Text|Control_Next|Help' 's72|s50|s20|i2|i2|i2|i2|i4|S50|L0|S50|L50' 'Dialog_|Control' @(
-    'Welcome|Intro|Text|14|14|274|44|3||Install FrameShelf [ProductVersion] for your Windows account. Your library and existing photos are kept when upgrading.||',
-    'Welcome|Install|PushButton|145|78|65|18|3||Install|Cancel|',
-    'Welcome|Cancel|PushButton|220|78|65|18|3||Cancel|Install|',
+    'Welcome|Intro|Text|14|13|312|31|3||Install FrameShelf [ProductVersion] for your account. Choose a folder on a writable local drive. Your photo library stays where it is.||',
+    'Welcome|DriveLabel|Text|14|50|55|13|3||Drive / folder:||',
+    'Welcome|Drive|DirectoryCombo|73|47|253|65|131075|INSTALLDIR||Folders|',
+    'Welcome|Folders|DirectoryList|14|69|312|79|7|INSTALLDIR||Folder|',
+    'Welcome|FolderLabel|Text|14|158|52|13|3||Install path:||',
+    'Welcome|Folder|PathEdit|73|154|253|17|7|INSTALLDIR||Install|',
+    'Welcome|Install|PushButton|181|184|66|18|3||Install|Cancel|',
+    'Welcome|Cancel|PushButton|260|184|66|18|3||Cancel|Drive|',
     'Finished|Message|Text|14|15|274|42|3||FrameShelf setup is complete.||',
     'Finished|Close|PushButton|220|65|65|18|3||Close|Close|'
 )
 Table ControlEvent 'Dialog_|Control_|Event|Argument|Condition|Ordering' 's72|s50|s50|l255|S255|I2' 'Dialog_|Control_|Event|Argument|Condition' @(
-    'Welcome|Install|EndDialog|Return|1|1','Welcome|Cancel|EndDialog|Exit|1|1','Finished|Close|EndDialog|Return|1|1'
+    'Welcome|Install|SetTargetPath|INSTALLDIR|1|1','Welcome|Install|EndDialog|Return|1|2','Welcome|Cancel|EndDialog|Exit|1|1','Finished|Close|EndDialog|Return|1|1'
 )
-Table InstallUISequence $seqColumns $seqTypes Action (@('FindRelatedProducts||25','LaunchConditions||100') + $cost + @('Welcome|NOT Installed|1200','ExecuteAction||1300','Finished||-1'))
+Table InstallUISequence $seqColumns $seqTypes Action (@('FindRelatedProducts||25','AppSearch||50','RememberInstallDir|PRIORINSTALLDIR AND NOT INSTALLDIR|75','LaunchConditions||100') + $cost + @('Welcome|NOT Installed|1200','ExecuteAction||1300','Finished||-1'))
 $view = $db.OpenView('INSERT INTO _Streams (Name, Data) VALUES (?, ?)')
 $record = $installer.CreateRecord(2)
 $record.StringData(1) = 'payload.cab'
