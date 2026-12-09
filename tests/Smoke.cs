@@ -591,6 +591,7 @@ namespace FrameShelf {
             await WaitFor(() => full.Source != null, "large image loads");
             Assert(((TextBlock)shell.FindName("ImageName")).Text == photo.Name, "the selected photo opens");
             await Capture(w, "viewer");
+            await CheckFullscreen(w, shell);
             var heart = (Button)shell.FindName("Heart");
             Click(heart);
             await WaitFor(() => library.ByPath(photo.FilePath)?.Favorite == true && heart.IsEnabled, "favorite updates");
@@ -620,6 +621,31 @@ namespace FrameShelf {
             gallery.SelectedItem = gallery.Items.Cast<Photo>().Single(p => p.Id == albumPhoto);
             Press(gallery, Key.Enter);
             await WaitFor(() => full.Source != null, "image opens from favorites");
+        }
+
+        static async Task CheckFullscreen(MainWindow window, Grid shell) {
+            var stage = (Grid)shell.FindName("CanvasArea");
+            var film = (ListBox)shell.FindName("Film");
+            var currentImage = ((Image)shell.FindName("FullImage")).Source;
+            var previousState = window.WindowState;
+            var previousStyle = window.WindowStyle;
+            var previousMode = window.ResizeMode;
+            var previousFilm = film.Visibility;
+            var fullscreen = (Button)shell.FindName("Fullscreen");
+            Press(stage, Key.F11);
+            await WaitFor(() => window.WindowState == WindowState.Maximized && window.WindowStyle == WindowStyle.None && !film.IsVisible,
+                "F11 enters borderless viewing and hides the filmstrip");
+            await Capture(window, "viewer-fullscreen");
+            Press(stage, Key.Escape);
+            await WaitFor(() => window.WindowState == previousState && window.WindowStyle == previousStyle
+                && window.ResizeMode == previousMode && film.Visibility == previousFilm, "Escape restores the previous window and filmstrip");
+            Assert(ReferenceEquals(currentImage, ((Image)shell.FindName("FullImage")).Source),
+                "leaving fullscreen keeps the same decoded image visible");
+            Click(fullscreen);
+            await WaitFor(() => window.WindowStyle == WindowStyle.None, "fullscreen button enters fullscreen");
+            Click(fullscreen);
+            await WaitFor(() => window.WindowStyle == previousStyle && film.Visibility == previousFilm,
+                "fullscreen button also returns to the previous viewer layout");
         }
 
         static async Task CheckGalleryKeys(MainWindow window, ListBox gallery) {

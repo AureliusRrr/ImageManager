@@ -18,6 +18,44 @@ namespace FrameShelf {
         CancellationTokenSource pictureRequest, siblingRequest;
         readonly HashSet<Task<List<Photo>>> siblingWorkers = new HashSet<Task<List<Photo>>>();
 
+        bool fullscreenViewer;
+        WindowState windowStateBeforeViewer;
+        WindowStyle windowStyleBeforeViewer;
+        ResizeMode resizeModeBeforeViewer;
+
+        void ToggleViewerFullscreen() { SetViewerFullscreen(!fullscreenViewer); }
+
+        void SetViewerFullscreen(bool fullscreen) {
+            if (fullscreen == fullscreenViewer || (fullscreen && position < 0)) return;
+            if (fullscreen) {
+                windowStateBeforeViewer = WindowState;
+                windowStyleBeforeViewer = WindowStyle;
+                resizeModeBeforeViewer = ResizeMode;
+                WindowState = WindowState.Normal;
+                WindowStyle = WindowStyle.None;
+                ResizeMode = ResizeMode.NoResize;
+                WindowState = WindowState.Maximized;
+            } else {
+                WindowState = WindowState.Normal;
+                WindowStyle = windowStyleBeforeViewer;
+                ResizeMode = resizeModeBeforeViewer;
+                WindowState = windowStateBeforeViewer;
+            }
+            fullscreenViewer = fullscreen;
+            film.Visibility = !fullscreen && ShowViewerFilm ? Visibility.Visible : Visibility.Collapsed;
+            if (film.IsVisible && Current != null) film.ScrollIntoView(Current);
+            var button = Find<Button>("Fullscreen");
+            var icon = Find<System.Windows.Shapes.Path>("FullscreenIcon");
+            icon.Data = Geometry.Parse(fullscreen
+                ? "M3,8 H8 V3 M12,3 V8 H17 M3,12 H8 V17 M12,17 V12 H17"
+                : "M3,8 V3 H8 M12,3 H17 V8 M3,12 V17 H8 M12,17 H17 V12");
+            string description = fullscreen ? "退出全屏" : "全屏看图";
+            System.Windows.Automation.AutomationProperties.SetName(button, description);
+            button.ToolTip = description + " (F11)";
+            Find<Button>("Back").ToolTip = fullscreen ? "返回图库" : "返回图库 (Esc)";
+            Theme.ApplyFrame(this, true);
+        }
+
         void OpenGalleryPhoto(Photo p) {
             OpenViewer(photos, p, false);
         }
@@ -153,6 +191,7 @@ namespace FrameShelf {
 
         void CloseViewer() {
             if (position < 0 || loadingFavorite) return;
+            SetViewerFullscreen(false);
             pictureRequest?.Cancel();
             siblingRequest?.Cancel();
             var target = Current;
@@ -313,7 +352,11 @@ namespace FrameShelf {
 
         void HandleKeys(object sender, KeyEventArgs e) {
             if (position >= 0) {
-                if (e.Key == Key.Escape) CloseViewer();
+                if (e.Key == Key.Escape) {
+                    if (fullscreenViewer) SetViewerFullscreen(false);
+                    else CloseViewer();
+                }
+                else if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleViewerFullscreen(); }
                 else if (e.Key == Key.Left) Step(-1);
                 else if (e.Key == Key.Right) Step(1);
                 else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.None) { if (Find<Button>("Heart").IsEnabled) _ = ToggleCurrentFavorite(); }
