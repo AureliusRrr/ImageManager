@@ -126,8 +126,6 @@ public static class InstallerControls {
             }
             if (!$closed) { Start-Sleep -Milliseconds 200 }
         } while(!$closed -and [DateTime]::UtcNow -lt $until)
-        if (!$closed) { Start-Sleep -Milliseconds 200 }
-        } while(!$closed -and [DateTime]::UtcNow -lt $until)
         if (!$closed -or !$p.WaitForExit(30000) -or $p.ExitCode -ne 0) { throw "Wizard did not complete. See $log." }
     } finally { if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() } }
 }
