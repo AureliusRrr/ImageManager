@@ -251,4 +251,14 @@
       <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
     </ListBox>
   </Grid>
+  <Border x:Name="ImageDropHint" Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="10"
+          Margin="10" BorderThickness="2" BorderBrush="{DynamicResource Accent}" CornerRadius="14">
+    <Border HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28,20" CornerRadius="14"
+            Background="{DynamicResource Base}" BorderThickness="1" BorderBrush="{DynamicResource Edge}">
+      <StackPanel>
+        <TextBlock Text="松开鼠标打开图片" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+        <TextBlock Text="仅查看，不导入图库" Margin="0,5,0,0" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center"/>
+      </StackPanel>
+    </Border>
+  </Border>
 </Grid>
