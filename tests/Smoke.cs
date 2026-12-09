@@ -314,6 +314,15 @@ namespace FrameShelf {
                     var buttons=rows.SelectMany(row=>row.Children.OfType<Button>()).Select(b=>(string)b.Content).ToList();
                     Assert(buttons.Contains("立即备份") && buttons.Contains("从备份恢复…") && buttons.Contains("更改位置…"),"settings exposes backup and restore controls");
                     Assert(pane.Children.OfType<TextBlock>().Any(t=>t.Text==Path.Combine(backupFolder,"library.sqlite")),"settings shows configured backup path");
+                    var text = pane.Children.OfType<TextBlock>().Single(t => t.Text.StartsWith("当前版本 "));
+                    string sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
+                    Assert(text.Text.Contains(ReleaseSource.Current.ToString()) && text.Text.Contains("Windows x64"),
+                        "settings shows the local executable version and architecture without opening update settings");
+                    if (sha != null && System.Text.RegularExpressions.Regex.IsMatch(sha, "^[a-fA-F0-9]{40}$"))
+                        Assert((string)text.ToolTip == sha.ToLowerInvariant() && text.Text.Contains(sha.Substring(0,8).ToLowerInvariant()),
+                            "settings identifies the exact CI build");
+                    var versionButtons = pane.Children.OfType<WrapPanel>().SelectMany(row => row.Children.OfType<Button>()).Select(b => (string)b.Content);
+                    Assert(versionButtons.Contains("复制版本信息") && versionButtons.Contains("版本与更新…"), "settings exposes version copying and update controls");
                     done.SetResult(true);
                 } catch(Exception error) { done.SetException(error); }
                 finally { dialog.Close(); }

@@ -37,8 +37,15 @@ if ($SmokeTest) {
     $references += @('UIAutomationProvider.dll', 'UIAutomationTypes.dll') | ForEach-Object { '/reference:' + (Join-Path $framework ('WPF\' + $_)) }
 }
 $versionFile = Join-Path (Split-Path $target) 'Version.g.cs'
-[IO.File]::WriteAllText($versionFile, ('[assembly:System.Reflection.AssemblyVersion("{0}.0")]' -f $ReleaseVersion) + [Environment]::NewLine +
-    '[assembly:System.Reflection.AssemblyProduct("FrameShelf")]' + [Environment]::NewLine + '[assembly:System.Reflection.AssemblyDescription("FrameShelf Image Library")]')
+# CI builds can share a release version; stamp the exact checked-out commit separately.
+$information = $ReleaseVersion.ToString()
+if ($env:GITHUB_SHA -match '^[0-9a-fA-F]{40}$') { $information += '+g' + $env:GITHUB_SHA.ToLowerInvariant() }
+[IO.File]::WriteAllLines($versionFile, [string[]]@(
+    ('[assembly:System.Reflection.AssemblyVersion("{0}.0")]' -f $ReleaseVersion)
+    ('[assembly:System.Reflection.AssemblyInformationalVersion("{0}")]' -f $information)
+    '[assembly:System.Reflection.AssemblyProduct("FrameShelf")]'
+    '[assembly:System.Reflection.AssemblyDescription("FrameShelf Image Library")]'
+))
 & $Compiler /nologo /noconfig @startup /platform:x64 /codepage:65001 /optimize+ "/out:$target" @references "/resource:$root\src\Theme.xaml,Theme.xaml" "/resource:$root\src\Shell.xaml,Shell.xaml" $versionFile @sources
 if ($LASTEXITCODE) { throw "Compilation failed ($LASTEXITCODE)." }
 Write-Output $target

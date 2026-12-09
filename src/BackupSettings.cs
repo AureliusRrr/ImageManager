@@ -126,8 +126,23 @@ namespace FrameShelf {
             var save = new Button { Content = "立即备份", Margin = new Thickness(8,0,0,0) };
             var restore = new Button { Content = "从备份恢复…", Margin = new Thickness(8,0,0,0) };
             actions.Children.Add(change); actions.Children.Add(save); actions.Children.Add(restore); pane.Children.Add(actions);
-            var versions = new Button { Content = "版本与更新…", HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0,16,0,0) };
-            pane.Children.Add(versions);
+            pane.Children.Add(new TextBlock { Text = "关于帧集", FontSize = 19, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0,22,0,6) });
+            string commit = ReleaseSource.BuildCommit;
+            string version = "当前版本 " + ReleaseSource.Current + "  ·  " + ReleaseSource.BuildPlatform;
+            var versionInfo = new TextBlock {
+                Text = version + (commit == null ? "" : "  ·  构建 " + commit.Substring(0,8)),
+                Foreground = Theme.Brush("Muted"), TextWrapping = TextWrapping.Wrap
+            };
+            if (commit != null) versionInfo.ToolTip = commit;
+            pane.Children.Add(versionInfo);
+            var versionActions = new WrapPanel { Margin = new Thickness(0,9,0,0) };
+            var versions = new Button { Content = "版本与更新…" };
+            var copyVersion = new Button { Content = "复制版本信息", Margin = new Thickness(8,0,0,0) };
+            versionActions.Children.Add(versions); versionActions.Children.Add(copyVersion); pane.Children.Add(versionActions);
+            copyVersion.Click += (s,e) => ReportErrors(() => {
+                Clipboard.SetText("帧集 FrameShelf · " + version + (commit == null ? "" : Environment.NewLine + "构建 " + commit));
+                copyVersion.Content = "已复制";
+            });
             var done = new Button { Content = "完成", IsCancel = true, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0,12,0,0) };
             pane.Children.Add(done);
             var dlg = Dialog("图库设置", pane, 550);

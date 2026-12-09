@@ -16,6 +16,15 @@ namespace FrameShelf {
         internal static Version Current {
             get { var v=Assembly.GetExecutingAssembly().GetName().Version; return new Version(v.Major,v.Minor,v.Build); }
         }
+        internal static string BuildCommit {
+            get {
+                var info = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+                var prefix = Current + "+g";
+                return info != null && info.StartsWith(prefix, StringComparison.Ordinal) && info.Length == prefix.Length + 40
+                    ? info.Substring(prefix.Length) : null;
+            }
+        }
+        internal static string BuildPlatform { get { return Environment.Is64BitProcess ? "Windows x64" : "Windows x86"; } }
         readonly Uri remote;
         readonly string directory;
         public ReleaseSource(string location) {
