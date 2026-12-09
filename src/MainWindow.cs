@@ -217,6 +217,10 @@ namespace FrameShelf {
             try { scanTask?.GetAwaiter().GetResult(); }
             catch (OperationCanceledException) { }
             catch (Exception) { /* Scan reports its own failure while the window is open. */ }
+            try { siblingTask?.GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
             exitBackup?.GetAwaiter().GetResult();
         }
 
