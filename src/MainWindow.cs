@@ -34,6 +34,7 @@ namespace FrameShelf {
         readonly TranslateTransform pan = new TranslateTransform();
         readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         readonly string launchFile;
+        readonly Func<string> pickImage;
         Task<bool> scanTask;
         long displayedRevision;
         string page;
@@ -45,9 +46,10 @@ namespace FrameShelf {
         Point? drag;
         Photo Current { get { return position < 0 ? null : sequence[position]; } }
 
-        public MainWindow(Library library, string launchFile, string defaultBackupFolder = null) {
+        public MainWindow(Library library, string launchFile, string defaultBackupFolder = null, Func<string> pickImage = null) {
             this.library = library;
             this.launchFile = launchFile;
+            this.pickImage = pickImage ?? ChooseImage;
             this.defaultBackupFolder = defaultBackupFolder;
             page = library.Pref("page", Recent);
             SetValue(Thumb.CacheRootProperty, Path.Combine(library.Home, "thumbs"));
@@ -83,7 +85,7 @@ namespace FrameShelf {
             Bind("RecentButton", () => Navigate(Recent));
             Bind("FavoritesButton", () => Navigate(Favorites));
             Bind("NewAlbum", CreateAlbum);
-            Bind("AddRoot", AddDirectory); Bind("EmptyAdd", AddDirectory);
+            Bind("OpenImage", OpenImage); Bind("AddRoot", AddDirectory); Bind("EmptyAdd", AddDirectory);
             Bind("BatchMenu", () => OpenGalleryMenu(Find<Button>("BatchMenu"), PlacementMode.Bottom));
             Bind("SettingsButton", OpenSettings);
             Bind("UpdateNotice", OpenUpdateSettings);
@@ -217,10 +219,12 @@ namespace FrameShelf {
             try { scanTask?.GetAwaiter().GetResult(); }
             catch (OperationCanceledException) { }
             catch (Exception) { /* Scan reports its own failure while the window is open. */ }
-            try { siblingTask?.GetAwaiter().GetResult(); }
-            catch (OperationCanceledException) { }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            foreach (var worker in siblingWorkers) {
+                try { worker.GetAwaiter().GetResult(); }
+                catch (OperationCanceledException) { }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
             exitBackup?.GetAwaiter().GetResult();
         }
 
