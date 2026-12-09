@@ -81,7 +81,20 @@ namespace FrameShelf {
         void UpdateHeart() {
             var heart = Find<Button>("Heart");
             bool saved = Current != null && Current.Favorite;
-            heart.Content = saved ? "♥  已收藏" : "♡  收藏";
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var canvas = new Canvas { Width = 20, Height = 20 };
+            var outline = new System.Windows.Shapes.Path {
+                Data = Geometry.Parse("M10,16.8 L4.25,11.3 C.65,7.85 5.24,3.03 8.9,6.15 L10,7.12 11.1,6.15 C14.76,3.03 19.35,7.85 15.75,11.3 Z"),
+                StrokeThickness = 1.65, StrokeLineJoin = PenLineJoin.Round
+            };
+            outline.SetResourceReference(System.Windows.Shapes.Path.StrokeProperty, saved ? "ViewerAccent" : "ViewerInk");
+            if (saved) outline.SetResourceReference(System.Windows.Shapes.Path.FillProperty, "ViewerAccent");
+            canvas.Children.Add(outline);
+            row.Children.Add(new Viewbox { Width = 16, Height = 16, Margin = new Thickness(0,0,6,0), Child = canvas });
+            row.Children.Add(new TextBlock { Text = saved ? "已收藏" : "收藏", VerticalAlignment = VerticalAlignment.Center });
+            heart.Content = row;
+            System.Windows.Automation.AutomationProperties.SetName(heart, saved ? "取消收藏 (F)" : "收藏 (F)");
+            heart.ToolTip = saved ? "取消收藏 (F)" : "收藏 (F)";
             heart.SetResourceReference(BackgroundProperty, saved ? "ViewerTint" : "ViewerControl");
             heart.SetResourceReference(ForegroundProperty, saved ? "ViewerAccent" : "ViewerInk");
             heart.IsEnabled = Current != null && !loadingFavorite && (!Current.Missing || Current.Id != null);
@@ -159,6 +172,10 @@ namespace FrameShelf {
                 if (e.Key == Key.Escape) CloseViewer();
                 else if (e.Key == Key.Left) Step(-1);
                 else if (e.Key == Key.Right) Step(1);
+                else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.None) { if (Find<Button>("Heart").IsEnabled) _ = ToggleCurrentFavorite(); }
+                else if (e.Key == Key.Home) { if (!loadingFavorite) ShowPhoto(0); }
+                else if (e.Key == Key.End) { if (!loadingFavorite) ShowPhoto(sequence.Count - 1); }
+                else if (e.Key == Key.D0 && Keyboard.Modifiers == ModifierKeys.Control) ResetZoom();
                 else return;
             } else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) {
                 searchBox.Focus();

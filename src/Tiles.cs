@@ -8,7 +8,11 @@ using System.Collections.Specialized;
 namespace FrameShelf {
     // Realize only the visible rows while retaining ListBox keyboard and multi-selection semantics.
     public sealed class Tiles : VirtualizingPanel, IScrollInfo {
-        const double MinimumTileWidth = 194;
+        public static readonly DependencyProperty TileWidthProperty = DependencyProperty.RegisterAttached(
+            "TileWidth", typeof(double), typeof(Tiles), new FrameworkPropertyMetadata(194.0,
+                FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsMeasure));
+        public static void SetTileWidth(DependencyObject owner, double value) { owner.SetValue(TileWidthProperty, value); }
+        public static double GetTileWidth(DependencyObject owner) { return (double)owner.GetValue(TileWidthProperty); }
         double offset, width, height, total, row = 208;
         int columns=1;
         ItemsControl Owner {get{return ItemsControl.GetItemsOwner(this);}}
@@ -16,7 +20,7 @@ namespace FrameShelf {
             width=double.IsInfinity(available.Width)?800:Math.Max(1,available.Width);
             height=double.IsInfinity(available.Height)?600:Math.Max(1,available.Height);
             int count = Owner.Items.Count;
-            int nextColumns = Math.Max(1, (int)(width / MinimumTileWidth));
+            int nextColumns = Math.Max(1, (int)(width / Math.Max(100, GetTileWidth(this))));
             double nextRow = Math.Round((width / nextColumns - 14) * 0.72) + 62;
             if (nextColumns != columns || nextRow != row) {
                 offset = (FirstIndex / nextColumns + offset / row % 1) * nextRow;

@@ -50,7 +50,7 @@ namespace FrameShelf {
             this.launchFile = launchFile;
             this.defaultBackupFolder = defaultBackupFolder;
             page = library.Pref("page", Recent);
-            Imaging.CachePath = Path.Combine(library.Home, "thumbs");
+            SetValue(Thumb.CacheRootProperty, Path.Combine(library.Home, "thumbs"));
             Title = "帧集 · FrameShelf"; Width = 1210; Height = 790; MinWidth = 680; MinHeight = 490;
             SetResourceReference(BackgroundProperty, "Base");
             UseLayoutRounding = true;
@@ -61,6 +61,18 @@ namespace FrameShelf {
             gallery = Find<ListBox>("Gallery"); film = Find<ListBox>("Film");
             searchBox = Find<TextBox>("SearchBox"); sortPhotos = Find<ComboBox>("SortPhotos"); filterFiles = Find<ComboBox>("FilterFiles");
             ConfigureGalleryQuery();
+            var density = Find<ComboBox>("Density");
+            var widths = new double[] { 140, 194, 265 };
+            int savedDensity;
+            if (!int.TryParse(library.Pref("galleryDensity"), out savedDensity) || savedDensity < 0 || savedDensity > 2) savedDensity = 1;
+            density.SelectedIndex = savedDensity;
+            Tiles.SetTileWidth(gallery, widths[savedDensity]);
+            density.SelectionChanged += (s, e) => {
+                int index = density.SelectedIndex;
+                if (index < 0 || index >= widths.Length) return;
+                Tiles.SetTileWidth(gallery, widths[index]);
+                ReportErrors(() => library.SetPref("galleryDensity", index.ToString()));
+            };
             albumNav = Find<StackPanel>("AlbumNav");
             stage = Find<Grid>("CanvasArea"); full = Find<Image>("FullImage");
             var transform = new TransformGroup();
