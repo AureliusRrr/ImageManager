@@ -67,6 +67,9 @@ namespace FrameShelf {
         protected override void BringIndexIntoView(int index){double y=(index/columns)*row;
             if(y<offset)SetVerticalOffset(y);else if(y+row>offset+height)SetVerticalOffset(y+row-height);}
         public int FirstIndex {get{return (int)(offset/row)*columns;}}
+        internal int ColumnCount { get { return columns; } }
+        internal int VisibleRows { get { return Math.Max(1, (int)(height / row)); } }
+        internal void RevealIndex(int index) { BringIndexIntoView(index); }
         public void AlignIndex(int index){SetVerticalOffset((index/columns)*row);}
         public Rect MakeVisible(Visual visual,Rect rectangle){
             var child=ItemsControl.ContainerFromElement(Owner,visual) as ListBoxItem;

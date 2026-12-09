@@ -557,6 +557,7 @@ namespace FrameShelf {
             Assert(VisualTreeHelper.GetChildrenCount(panel) < gallery.Items.Count, "gallery realizes only visible tiles");
             await WaitFor(() => Descendant<Thumb>(gallery)?.Source != null, "thumbnail loads");
             await CheckAppearance(w, gallery);
+            await CheckGalleryKeys(w, gallery);
             int total = gallery.Items.Count;
             var search = (TextBox)shell.FindName("SearchBox");
             search.Text = "pictures SAMPLE.PNG";
@@ -610,13 +611,42 @@ namespace FrameShelf {
             Assert(film.SelectedIndex == current && (string)fit.Content == "适应窗口", "filmstrip wheel keeps the photo and zoom");
             film.SelectedIndex = current + 1;
             await WaitFor(() => full.Source != null && ((TextBlock)shell.FindName("ImageName")).Text == ((Photo)film.SelectedItem).Name, "selecting a filmstrip thumbnail switches photos");
+            string shown = ((Photo)film.SelectedItem).Id;
             Press(gallery, Key.Escape);
-            Assert(((Grid)shell.FindName("ViewerPage")).Visibility == Visibility.Collapsed, "escape returns to grid");
+            Assert(((Grid)shell.FindName("ViewerPage")).Visibility == Visibility.Collapsed && ((Photo)gallery.SelectedItem)?.Id == shown,
+                "Escape returns to the grid and selects the photo just viewed");
             Click((Button)shell.FindName("FavoritesButton"));
             await WaitFor(() => gallery.Items.Count == 2 && title.Text == "我的收藏", "favorites filters the grid");
             gallery.SelectedItem = gallery.Items.Cast<Photo>().Single(p => p.Id == albumPhoto);
             Press(gallery, Key.Enter);
             await WaitFor(() => full.Source != null, "image opens from favorites");
+        }
+
+        static async Task CheckGalleryKeys(MainWindow window, ListBox gallery) {
+            double wide = window.Width;
+            window.UpdateLayout();
+            int wideColumns = Descendant<Tiles>(gallery).ColumnCount;
+            try {
+                window.Width = window.MinWidth;
+                window.UpdateLayout();
+                var tiles = Descendant<Tiles>(gallery);
+                int columns = tiles.ColumnCount;
+                Assert(columns > 1 && columns < wideColumns, "narrow gallery lays out fewer columns");
+                Press(gallery, Key.Home);
+                Assert(gallery.SelectedIndex == 0, "Home selects the first gallery item");
+                Press(gallery, Key.Right);
+                Assert(gallery.SelectedIndex == 1, "Right selects the next gallery tile");
+                Press(gallery, Key.Down);
+                Assert(gallery.SelectedIndex == 1 + columns, "Down keeps the visual column after resizing");
+                Press(gallery, Key.Up);
+                Assert(gallery.SelectedIndex == 1, "Up returns to the previous row in the same column");
+                Press(gallery, Key.End);
+                var last = gallery.Items[gallery.Items.Count - 1];
+                await WaitFor(() => gallery.SelectedItem == last && gallery.ItemContainerGenerator.ContainerFromItem(last) != null,
+                    "End reveals the final virtualized gallery tile");
+                Press(gallery, Key.Home);
+                await WaitFor(() => gallery.SelectedIndex == 0 && tiles.FirstIndex == 0, "Home returns to the top of the virtualized gallery");
+            } finally { window.Width = wide; window.UpdateLayout(); }
         }
 
         static async Task CheckAppearance(MainWindow w, ListBox gallery) {
