@@ -113,7 +113,7 @@ namespace FrameShelf {
                     ApplyAppearance(); Theme.ApplyFrame(dlg);
                 });
             };
-            panel.Children.Add(SettingsCard("应用主题", "可跟随 Windows，也可固定浅色或深色。大图始终使用暗色画布。", appearance));
+            panel.Children.Add(SettingsCard("应用主题", "可跟随 Windows，也可固定浅色或深色。启用 Windows 对比度主题时优先使用系统配色。", appearance));
 
             var galleryDensity = Find<ComboBox>("Density");
             var density = new ComboBox { Name = "AppearanceDensity", Width = 176, HorizontalAlignment = HorizontalAlignment.Left,

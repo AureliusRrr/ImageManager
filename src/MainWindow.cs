@@ -141,10 +141,12 @@ namespace FrameShelf {
             PreviewDragLeave += (s, e) => ShowDropHint(false);
             PreviewDrop += ReceiveImageDrop;
             SystemEvents.UserPreferenceChanged += OnThemeChanged;
+            SystemParameters.StaticPropertyChanged += OnSystemAppearanceChanged;
             SourceInitialized += (s, e) => Theme.ApplyFrame(this);
             Closed += (s, e) => {
                 closing = true;
                 SystemEvents.UserPreferenceChanged -= OnThemeChanged;
+                SystemParameters.StaticPropertyChanged -= OnSystemAppearanceChanged;
                 StopMonitoring();
                 searchDelay.Stop();
                 updateTimer.Stop();
@@ -164,10 +166,15 @@ namespace FrameShelf {
             try { action(); }
             catch (Exception error) { MessageBox.Show(this, error.Message, "帧集", MessageBoxButton.OK, MessageBoxImage.Warning); }
         }
-        void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e) {
+        void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e) { RefreshTheme(); }
+        void OnSystemAppearanceChanged(object sender, System.ComponentModel.PropertyChangedEventArgs e) {
+            if (e.PropertyName == nameof(SystemParameters.HighContrast)) RefreshTheme();
+        }
+        void RefreshTheme() {
             Dispatcher.BeginInvoke(new Action(() => {
                 if (closing) return;
                 ApplyAppearance();
+                foreach (Window dialog in OwnedWindows) Theme.ApplyFrame(dialog);
             }));
         }
         static T Descendant<T>(DependencyObject node) where T : DependencyObject {
