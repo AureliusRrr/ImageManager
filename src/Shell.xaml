@@ -43,7 +43,7 @@
           <f:Thumb Stretch="UniformToFill"/>
           <Border Visibility="{Binding Favorite,Converter={StaticResource Visible}}" Background="{DynamicResource FavoriteBadge}"
                   HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="11" Margin="8" Width="23" Height="23">
-            <TextBlock Text="&#xEB52;" FontFamily="{StaticResource IconFont}" FontSize="11" Foreground="#FFFCF0"
+            <TextBlock Text="&#xEB52;" FontFamily="{StaticResource IconFont}" FontSize="11" Foreground="{DynamicResource ViewerInk}"
                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
           </Border>
           <Border Visibility="{Binding Missing,Converter={StaticResource Visible}}" Background="{DynamicResource WarningSurface}"
@@ -212,8 +212,8 @@
 
   <Grid x:Name="ViewerPage" Visibility="Collapsed" Background="{DynamicResource ViewerBase}" TextElement.Foreground="{DynamicResource ViewerInk}">
     <Grid.Resources>
-      <SolidColorBrush x:Key="ScrollTrack" Color="#1C1B1A"/>
-      <SolidColorBrush x:Key="ScrollThumb" Color="#575653"/>
+      <SolidColorBrush x:Key="ScrollTrack" Color="#1B1D22"/>
+      <SolidColorBrush x:Key="ScrollThumb" Color="#575E6E"/>
     </Grid.Resources>
     <Grid.RowDefinitions><RowDefinition Height="60"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Border BorderThickness="0,0,0,1" BorderBrush="{DynamicResource ViewerEdge}" Background="{DynamicResource ViewerSurface}" Padding="16,8">

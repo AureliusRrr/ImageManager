@@ -622,10 +622,10 @@ namespace FrameShelf {
             double width = w.Width, height = w.Height;
             try {
                 Theme.Apply(false);
-                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(255, 252, 240), "light appearance uses the Paper background");
+                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(250, 250, 252), "light appearance uses the updated gallery background");
                 await Capture(w, "gallery-light");
                 Theme.Apply(true);
-                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(16, 15, 15), "dark appearance applies to the existing gallery");
+                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(17, 18, 22), "dark appearance applies to the existing gallery");
                 await Capture(w, "gallery-dark");
 
                 w.Width = w.MinWidth; w.Height = w.MinHeight;
