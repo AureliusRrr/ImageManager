@@ -3,7 +3,7 @@
 在 Windows 11 x64 上，从项目根目录运行 PowerShell。构建使用 Visual Studio 的 Roslyn 编译器、系统 WPF 程序集、Windows Installer 和 makecab。
 
 ```powershell
-.\packaging\build-msi.ps1 -ReleaseVersion 1.1.4
+.\packaging\build-msi.ps1 -ReleaseVersion 1.1.5
 ```
 
 安装包和 `frameshelf-version.txt` 会出现在 `out\release`。版本号使用三段数字。发布修改后的程序时递增版本号。将新版 MSI 放入原发布目录后，最后更新版本清单。安装用户启动帧集时会检查一次，此后每六小时检查。个人使用可以直接保留这个目录。若使用 HTTPS，在同一目录托管这两个文件，并在「图库设置 → 版本与更新」填写清单的完整 HTTPS 地址。
