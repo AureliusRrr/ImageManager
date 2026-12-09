@@ -172,8 +172,9 @@ namespace FrameShelf {
             var item = photos.FirstOrDefault(p => p.Id == target.Id);
             if (!wasExternal && item != null) {
                 gallery.SelectedItem = item;
+                // RefreshGallery schedules its scroll anchor first; reveal the viewed image afterwards.
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
-                    if (position < 0 && gallery.Items.Contains(item)) gallery.ScrollIntoView(item);
+                    if (position < 0 && Equals(gallery.SelectedItem, item)) RevealGalleryItem(item);
                 }));
             }
             gallery.Focus();
@@ -274,6 +275,42 @@ namespace FrameShelf {
             Find<Button>("Next").IsEnabled = position < sequence.Count - 1;
         }
 
+        void RevealGalleryItem(object item) {
+            int index = gallery.Items.IndexOf(item);
+            if (index < 0) return;
+            var tiles = Descendant<Tiles>(gallery);
+            if (tiles != null) tiles.RevealIndex(index);
+            else gallery.ScrollIntoView(item);
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                if (position < 0 && Equals(gallery.SelectedItem, item) && gallery.IsKeyboardFocusWithin)
+                    (gallery.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem)?.Focus();
+            }));
+        }
+
+        bool MoveGalleryByKey(Key key) {
+            int count = gallery.Items.Count;
+            if (count == 0) return false;
+            var tiles = Descendant<Tiles>(gallery);
+            int columns = tiles?.ColumnCount ?? 1;
+            int page = columns * (tiles?.VisibleRows ?? 1);
+            int currentIndex = gallery.SelectedIndex;
+            int next = currentIndex >= 0 ? currentIndex : Math.Min(count - 1, tiles?.FirstIndex ?? 0);
+            switch (key) {
+                case Key.Left: if (currentIndex >= 0) next--; break;
+                case Key.Right: if (currentIndex >= 0) next++; break;
+                case Key.Up: if (currentIndex >= 0 && next >= columns) next -= columns; break;
+                case Key.Down: if (currentIndex >= 0 && next / columns < (count - 1) / columns) next += columns; break;
+                case Key.PageUp: if (currentIndex >= 0) next -= page; break;
+                case Key.PageDown: if (currentIndex >= 0) next += page; break;
+                case Key.Home: next = 0; break;
+                case Key.End: next = count - 1; break;
+                default: return false;
+            }
+            gallery.SelectedIndex = Math.Max(0, Math.Min(count - 1, next));
+            RevealGalleryItem(gallery.SelectedItem);
+            return true;
+        }
+
         void HandleKeys(object sender, KeyEventArgs e) {
             if (position >= 0) {
                 if (e.Key == Key.Escape) CloseViewer();
@@ -292,6 +329,8 @@ namespace FrameShelf {
             } else if (searchBox.IsKeyboardFocusWithin && e.Key == Key.Escape && searchBox.Text.Length > 0) {
                 searchBox.Clear();
                 ApplyGalleryQuery();
+            } else if (gallery.IsKeyboardFocusWithin && Keyboard.Modifiers == ModifierKeys.None && MoveGalleryByKey(e.Key)) {
+                // Follow the visual grid even if the destination row is not realized yet.
             } else if (gallery.IsKeyboardFocusWithin && e.Key == Key.Enter && gallery.SelectedItem is Photo image) {
                 OpenGalleryPhoto(image);
             } else if (gallery.IsKeyboardFocusWithin && (e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))) {
