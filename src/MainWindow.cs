@@ -134,7 +134,7 @@ namespace FrameShelf {
             stage.MouseMove += MovePan;
             stage.MouseLeftButtonUp += (s, e) => EndPan();
             stage.LostMouseCapture += (s, e) => { drag = null; };
-            stage.SizeChanged += (s, e) => ClampPan();
+            stage.SizeChanged += (s, e) => ResizeViewer();
             PreviewKeyDown += HandleKeys;
             AllowDrop = true;
             PreviewDragEnter += PreviewImageDrop;

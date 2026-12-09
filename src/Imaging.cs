@@ -12,17 +12,25 @@ namespace FrameShelf {
     internal static class Imaging {
         static readonly SemaphoreSlim workers=new SemaphoreSlim(3);
         public static BitmapSource Decode(string path, int maxEdge) {
+            Size unused;
+            return Decode(path, maxEdge, out unused);
+        }
+
+        internal static BitmapSource Decode(string path, int maxEdge, out Size originalSize) {
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
                 var img = new BitmapImage();
                 img.BeginInit();
                 img.CacheOption = BitmapCacheOption.OnLoad;
                 bool jpeg = IsJpeg(path);
                 ushort orientation = 1;
+                int originalWidth = 0, originalHeight = 0;
                 if (maxEdge > 0 || jpeg) {
                     var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.OnDemand).Frames[0];
+                    originalWidth = frame.PixelWidth;
+                    originalHeight = frame.PixelHeight;
                     if (maxEdge > 0) {
-                        if (frame.PixelWidth >= frame.PixelHeight && frame.PixelWidth > maxEdge) img.DecodePixelWidth = maxEdge;
-                        if (frame.PixelHeight > frame.PixelWidth && frame.PixelHeight > maxEdge) img.DecodePixelHeight = maxEdge;
+                        if (originalWidth >= originalHeight && originalWidth > maxEdge) img.DecodePixelWidth = maxEdge;
+                        if (originalHeight > originalWidth && originalHeight > maxEdge) img.DecodePixelHeight = maxEdge;
                     }
                     if (jpeg) orientation = JpegOrientation(frame);
                     stream.Position = 0;
@@ -30,6 +38,9 @@ namespace FrameShelf {
                 img.StreamSource = stream;
                 img.EndInit();
                 img.Freeze();
+                if (originalWidth == 0) { originalWidth = img.PixelWidth; originalHeight = img.PixelHeight; }
+                originalSize = orientation >= 5 && orientation <= 8
+                    ? new Size(originalHeight, originalWidth) : new Size(originalWidth, originalHeight);
                 return OrientJpeg(img, orientation);
             }
         }

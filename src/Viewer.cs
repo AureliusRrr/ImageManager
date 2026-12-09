@@ -16,6 +16,8 @@ namespace FrameShelf {
     internal sealed partial class MainWindow {
         readonly SemaphoreSlim fullDecode = new SemaphoreSlim(1);
         CancellationTokenSource pictureRequest, siblingRequest;
+        Size originalPixelSize;
+        int detailRequestedVersion;
         readonly HashSet<Task<List<Photo>>> siblingWorkers = new HashSet<Task<List<Photo>>>();
 
         bool fullscreenViewer;
@@ -158,7 +160,7 @@ namespace FrameShelf {
                         film.SelectedIndex = position;
                         film.ScrollIntoView(current);
                     } finally { settingFilm = false; }
-                    UpdateViewerPosition(full.Source as BitmapSource);
+                    UpdateViewerPosition();
                 } catch (OperationCanceledException) { }
                 catch (IOException) { /* The explicitly opened photo remains usable. */ }
                 catch (UnauthorizedAccessException) { }
@@ -271,7 +273,8 @@ namespace FrameShelf {
             var imageName = Find<TextBlock>("ImageName");
             imageName.Text = photo.Name;
             imageName.ToolTip = photo.FilePath;
-            UpdateViewerPosition(null);
+            originalPixelSize = new Size();
+            UpdateViewerPosition();
             UpdateHeart();
             settingFilm = true;
             film.SelectedIndex = index;
@@ -285,14 +288,18 @@ namespace FrameShelf {
             if (!external) library.SetPref("viewer", photo.Id ?? "");
             try {
                 if (photo.Missing) throw new FileNotFoundException();
+                var dpi = VisualTreeHelper.GetDpi(this);
+                int maxEdge = (int)Math.Max(3072, Math.Ceiling(Math.Max(ActualWidth * dpi.DpiScaleX, ActualHeight * dpi.DpiScaleY)));
+                Size size = new Size();
                 await fullDecode.WaitAsync(request.Token);
                 BitmapSource bitmap;
-                try { bitmap = await Task.Run(() => Imaging.Decode(photo.FilePath, 0), request.Token); }
+                try { bitmap = await Task.Run(() => Imaging.Decode(photo.FilePath, maxEdge, out size), request.Token); }
                 finally { fullDecode.Release(); }
                 if (version != loadVersion || closing) return;
+                originalPixelSize = size;
                 full.Source = bitmap;
                 Find<StackPanel>("ImageError").Visibility = Visibility.Collapsed;
-                UpdateViewerPosition(bitmap);
+                UpdateViewerPosition();
             } catch (OperationCanceledException) { }
             catch (Exception) {
                 if (version == loadVersion && !closing) {
@@ -306,9 +313,34 @@ namespace FrameShelf {
             }
         }
 
-        void UpdateViewerPosition(BitmapSource bitmap) {
+        async Task RequestOriginalPixels() {
+            var currentBitmap = full.Source as BitmapSource;
+            if (currentBitmap == null || Current == null || pictureRequest != null || detailRequestedVersion == loadVersion ||
+                (currentBitmap.PixelWidth >= originalPixelSize.Width && currentBitmap.PixelHeight >= originalPixelSize.Height)) return;
+            int version = loadVersion;
+            detailRequestedVersion = version;
+            string path = Current.FilePath;
+            using (var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
+                pictureRequest = request;
+                try {
+                    await fullDecode.WaitAsync(request.Token);
+                    BitmapSource detail;
+                    try { detail = await Task.Run(() => Imaging.Decode(path, 0), request.Token); }
+                    finally { fullDecode.Release(); }
+                    if (version == loadVersion && !closing && !request.IsCancellationRequested &&
+                        detail.PixelWidth == originalPixelSize.Width && detail.PixelHeight == originalPixelSize.Height) {
+                        full.Source = detail;
+                        ClampPan();
+                    }
+                } catch (OperationCanceledException) { }
+                  catch (Exception) { /* Keep the already displayed preview if the original becomes unavailable. */ }
+                finally { if (ReferenceEquals(pictureRequest, request)) pictureRequest = null; }
+            }
+        }
+
+        void UpdateViewerPosition() {
             var label = (position + 1) + " / " + sequence.Count;
-            if (bitmap != null) label += "  ·  " + bitmap.PixelWidth + " × " + bitmap.PixelHeight;
+            if (originalPixelSize.Width > 0) label += "  ·  " + (int)originalPixelSize.Width + " × " + (int)originalPixelSize.Height;
             Find<TextBlock>("ImageIndex").Text = label;
             Find<Button>("Prev").IsEnabled = position > 0;
             Find<Button>("Next").IsEnabled = position < sequence.Count - 1;
@@ -403,6 +435,17 @@ namespace FrameShelf {
             pan.X = Math.Max(-x, Math.Min(x, pan.X));
             pan.Y = Math.Max(-y, Math.Min(y, pan.Y));
         }
+        void ResizeViewer() {
+            ClampPan();
+            var bitmap = full.Source as BitmapSource;
+            if (bitmap == null || stage.ActualWidth <= 0 || stage.ActualHeight <= 0) return;
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double fit = Math.Min(stage.ActualWidth / bitmap.Width, stage.ActualHeight / bitmap.Height);
+            if (fit * bitmap.Width * dpi.DpiScaleX > bitmap.PixelWidth + 2 ||
+                fit * bitmap.Height * dpi.DpiScaleY > bitmap.PixelHeight + 2)
+                _ = RequestOriginalPixels();
+        }
+
         void ZoomWheel(object sender, MouseWheelEventArgs e) {
             if (full.Source == null) return;
             var pointer = e.GetPosition(stage);
@@ -412,6 +455,7 @@ namespace FrameShelf {
             double factor = scale.ScaleX / previous;
             pan.X = x - (x - pan.X) * factor; pan.Y = y - (y - pan.Y) * factor;
             ClampPan(); UpdateZoomText();
+            if (scale.ScaleX > 1) _ = RequestOriginalPixels();
             e.Handled = true;
         }
         void BeginPan(object sender, MouseButtonEventArgs e) {

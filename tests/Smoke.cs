@@ -132,6 +132,7 @@ namespace FrameShelf {
                                             && settingsLibrary.ByPath(externalPath) == null, "dropping an image does not import it");
                                         Press((Grid)settingsShell.FindName("CanvasArea"), Key.Escape);
                                         await WaitFor(() => !viewer.IsVisible, "the dropped image returns to the gallery");
+                                        await CheckLargeViewerImage(settingsWindow, output);
                                         string feed=Path.Combine(output,"版本发布");
                                         var next=new Version(ReleaseSource.Current.Major,ReleaseSource.Current.Minor,ReleaseSource.Current.Build+1);
                                         File.WriteAllText(Path.Combine(feed,ReleaseSource.IndexName),next.ToString());
@@ -621,6 +622,30 @@ namespace FrameShelf {
             gallery.SelectedItem = gallery.Items.Cast<Photo>().Single(p => p.Id == albumPhoto);
             Press(gallery, Key.Enter);
             await WaitFor(() => full.Source != null, "image opens from favorites");
+        }
+
+        static async Task CheckLargeViewerImage(MainWindow window, string output) {
+            const int width = 6000, height = 1200;
+            string folder = Directory.CreateDirectory(Path.Combine(output, "large-viewer")).FullName;
+            string path = Path.Combine(folder, "panorama.png");
+            var fixture = BitmapSource.Create(width, height, 96, 96, PixelFormats.Gray8, null, new byte[width * height], width);
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(fixture));
+            using (var file = File.Create(path)) encoder.Save(file);
+            byte[] original = Sha256(path);
+            var shell = (Grid)window.Content;
+            var image = (Image)shell.FindName("FullImage");
+            var stage = (Grid)shell.FindName("CanvasArea");
+            var full = (Grid)shell.FindName("ViewerPage");
+            var label = (TextBlock)shell.FindName("ImageIndex");
+            Assert(window.OpenDroppedImage(new DataObject(DataFormats.FileDrop, new[] { path })), "large image is accepted by the viewer");
+            await WaitFor(() => image.Source is BitmapSource, "large image first renders a fit-size bitmap");
+            Assert(((BitmapSource)image.Source).PixelWidth < width && label.Text.Contains("6000 × 1200"), "first paint limits decoded size but reports original dimensions");
+            Wheel(stage, 120);
+            await WaitFor(() => (image.Source as BitmapSource)?.PixelWidth == width, "zoom switches to the original pixels");
+            Assert(original.SequenceEqual(Sha256(path)), "preview and original decode leave the file unchanged");
+            Press(stage, Key.Escape);
+            await WaitFor(() => !full.IsVisible, "large image returns to the gallery");
         }
 
         static async Task CheckFullscreen(MainWindow window, Grid shell) {
