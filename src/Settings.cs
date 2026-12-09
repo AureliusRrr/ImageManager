@@ -11,6 +11,7 @@ namespace FrameShelf {
 
         void OpenSettingsAt(int firstPage) {
             var layout = new Grid { Name = "SettingsLayout" };
+            layout.SetResourceReference(Panel.BackgroundProperty, "Base");
             layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(184) });
             layout.ColumnDefinitions.Add(new ColumnDefinition());
             var dlg = Dialog("图库设置", layout, 820);
@@ -36,7 +37,7 @@ namespace FrameShelf {
             AutomationProperties.SetName(nav, "设置分类");
             sidebar.Children.Add(nav);
             string[] labels = { "外观", "图库", "备份与恢复", "更新", "关于帧集" };
-            string[] symbols = { "\uE790", "\uE8B7", "\uE74E", "\uE72C", "\uE946" };
+            string[] symbols = { "\uE790", "\uE8B9", "\uE74E", "\uE72C", "\uE946" };
             string[] details = {
                 "调整界面主题、缩略图大小和大图浏览方式。",
                 "管理帧集收录图片的位置。",

@@ -333,6 +333,8 @@ namespace FrameShelf {
                         "light theme and gallery density persist from Appearance");
                     Assert(((ListBox)((Grid)owner.Content).FindName("Film")).Visibility == Visibility.Collapsed,
                         "filmstrip preference takes effect immediately");
+                    Assert(((SolidColorBrush)layout.Background).Color == Color.FromRgb(250,250,252),
+                        "the settings canvas shares the gallery background");
                     await Capture(dialog, "settings-light");
                     nav.SelectedIndex=1;
                     Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"添加目录")), "Library category exposes source folders");
