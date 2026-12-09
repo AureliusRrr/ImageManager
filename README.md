@@ -13,6 +13,10 @@
 
 在「图库设置 → 关于帧集」可以直接查看并复制版本信息。GitHub Actions 构建同时显示源码提交编号，便于辨认同一版本号下的不同测试版。
 
+## Windows 安装
+
+在 GitHub Actions 已通过的运行中，下载并解压 `FrameShelf-Installer-x64`，双击其中的 MSI。可在安装向导指定有写权限的本地磁盘和目录。安装目录下有快速开始文档和示例图片，图库仍独立存放。
+
 ## 构建和验证
 
 在 Windows 11 x64 上安装 Visual Studio Build Tools 的 MSBuild 组件，从仓库根目录运行 PowerShell。
