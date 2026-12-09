@@ -24,7 +24,7 @@ jobs:
           $smoke = .\build.ps1 -SmokeTest
           $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
           $env:FRAMESHELF_PREVIEW_DIR = Join-Path $PWD 'out\previews'
-          & $smoke $fixtures (Join-Path $PWD 'prototype\art') --without-webp
+          & $smoke $fixtures (Join-Path $PWD 'prototype\art')
           exit $LASTEXITCODE
       - name: Upload tested Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
