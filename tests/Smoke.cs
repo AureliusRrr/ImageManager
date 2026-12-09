@@ -53,7 +53,12 @@ namespace FrameShelf {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             Theme.Apply(); Theme.Styles();
             string data = Path.Combine(output, "data");
-            string externalPath = Path.Combine(output, "external-workflow.png");
+            string outsideFolder = Path.Combine(output, "external-viewer");
+            Directory.CreateDirectory(outsideFolder);
+            string externalPath = Path.Combine(outsideFolder, "external-workflow.png");
+            string neighbor = Path.Combine(outsideFolder, "neighbor.jpg");
+            File.Copy(Path.Combine(demo, "study-5.jpg"), neighbor);
+            File.WriteAllText(Path.Combine(outsideFolder, "not-an-image.txt"), "ignored");
             File.WriteAllBytes(externalPath, Convert.FromBase64String(WorkflowPng));
             byte[] externalHash = Sha256(externalPath);
             using (var library = new Library(data)) {
@@ -83,7 +88,19 @@ namespace FrameShelf {
                         external.Loaded += async (s, evt) => {
                             try {
                                 var shell = (Grid)external.Content;
+                                var strip = (ListBox)shell.FindName("Film");
+                                var imageName = (TextBlock)shell.FindName("ImageName");
+                                Assert(strip.Items.Count == 1 && imageName.Text == Path.GetFileName(externalPath),
+                                    "external viewer opens the requested image before listing its neighbors");
                                 await WaitFor(() => ((Image)shell.FindName("FullImage")).Source != null, "external photo loads");
+                                var nextPhoto = (Button)shell.FindName("Next");
+                                await WaitFor(() => nextPhoto.IsEnabled, "external navigation becomes available");
+                                Assert(strip.Items.Count == 2 && imageName.Text == Path.GetFileName(externalPath),
+                                    "external scan excludes other file types and keeps the requested image selected");
+                                Click(nextPhoto);
+                                Assert(imageName.Text == Path.GetFileName(neighbor), "next opens the neighboring image");
+                                Click((Button)shell.FindName("Prev"));
+                                Assert(imageName.Text == Path.GetFileName(externalPath), "previous returns to the requested image");
                                 Assert(library.ByPath(externalPath) == null, "external preview is not indexed");
                                 Click((Button)shell.FindName("Heart"));
                                 await WaitFor(() => library.ByPath(externalPath)?.Favorite == true && ((Button)shell.FindName("Heart")).IsEnabled, "external favorite is added");

@@ -15,7 +15,8 @@ using System.Windows.Threading;
 namespace FrameShelf {
     internal sealed partial class MainWindow {
         readonly SemaphoreSlim fullDecode = new SemaphoreSlim(1);
-        CancellationTokenSource pictureRequest;
+        CancellationTokenSource pictureRequest, siblingRequest;
+        Task<List<Photo>> siblingTask;
 
         void OpenGalleryPhoto(Photo p) {
             OpenViewer(photos, p, false);
@@ -24,11 +25,55 @@ namespace FrameShelf {
         void OpenExternal(string suppliedPath) {
             var path = Path.GetFullPath(suppliedPath);
             if (!Library.Supported(path) || !File.Exists(path)) throw new IOException("找不到图片，或图片格式不受支持。");
-            var items = Directory.EnumerateFiles(Path.GetDirectoryName(path)).Where(Library.Supported)
-                .OrderBy(p => p, StringComparer.CurrentCultureIgnoreCase)
-                .Select(p => library.PreviewFile(p)).ToList();
-            var first = items.FirstOrDefault(p => string.Equals(p.FilePath, path, StringComparison.OrdinalIgnoreCase));
-            if (first != null) OpenViewer(items, first, true);
+            var first = library.PreviewFile(path);
+            OpenViewer(new[] { first }, first, true);
+            _ = LoadSiblings(first);
+        }
+
+        async Task LoadSiblings(Photo first) {
+            using (var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
+                siblingRequest = request;
+                var token = request.Token;
+                siblingTask = Task.Run(() => {
+                    var paths = new List<string> { first.FilePath };
+                    foreach (var path in Directory.EnumerateFiles(Path.GetDirectoryName(first.FilePath))) {
+                        token.ThrowIfCancellationRequested();
+                        if (Library.Supported(path) && !string.Equals(path, first.FilePath, StringComparison.OrdinalIgnoreCase))
+                            paths.Add(path);
+                    }
+                    paths.Sort(StringComparer.CurrentCultureIgnoreCase);
+                    var items = new List<Photo>(paths.Count);
+                    foreach (var path in paths) {
+                        token.ThrowIfCancellationRequested();
+                        if (path == first.FilePath) { items.Add(first); continue; }
+                        try { items.Add(library.PreviewFile(path)); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                    return items;
+                }, token);
+                try {
+                    // Keep initial viewer setup separate from the filmstrip update even for tiny folders.
+                    await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+                    var items = await siblingTask;
+                    if (token.IsCancellationRequested || closing || !external || items.Count <= 1) return;
+                    // Keep the displayed photo and its favorite state, zoom and ongoing decode.
+                    var current = Current;
+                    position = items.IndexOf(first);
+                    items[position] = current;
+                    sequence = items;
+                    settingFilm = true;
+                    try {
+                        film.ItemsSource = sequence;
+                        film.SelectedIndex = position;
+                        film.ScrollIntoView(current);
+                    } finally { settingFilm = false; }
+                    UpdateViewerPosition(full.Source as BitmapSource);
+                } catch (OperationCanceledException) { }
+                catch (IOException) { /* The explicitly opened photo remains usable. */ }
+                catch (UnauthorizedAccessException) { }
+                finally { siblingRequest = null; siblingTask = null; }
+            }
         }
 
         void OpenViewer(IEnumerable<Photo> items, Photo first, bool fromExplorer) {
@@ -54,6 +99,7 @@ namespace FrameShelf {
         void CloseViewer() {
             if (position < 0 || loadingFavorite) return;
             pictureRequest?.Cancel();
+            siblingRequest?.Cancel();
             var target = Current;
             bool wasExternal = external;
             loadVersion++;
@@ -130,9 +176,7 @@ namespace FrameShelf {
             var imageName = Find<TextBlock>("ImageName");
             imageName.Text = photo.Name;
             imageName.ToolTip = photo.FilePath;
-            Find<TextBlock>("ImageIndex").Text = (index + 1) + " / " + sequence.Count;
-            Find<Button>("Prev").IsEnabled = index > 0;
-            Find<Button>("Next").IsEnabled = index < sequence.Count - 1;
+            UpdateViewerPosition(null);
             UpdateHeart();
             settingFilm = true;
             film.SelectedIndex = index;
@@ -153,7 +197,7 @@ namespace FrameShelf {
                 if (version != loadVersion || closing) return;
                 full.Source = bitmap;
                 Find<StackPanel>("ImageError").Visibility = Visibility.Collapsed;
-                Find<TextBlock>("ImageIndex").Text += "  ·  " + bitmap.PixelWidth + " × " + bitmap.PixelHeight;
+                UpdateViewerPosition(bitmap);
             } catch (OperationCanceledException) { }
             catch (Exception) {
                 if (version == loadVersion && !closing) {
@@ -165,6 +209,14 @@ namespace FrameShelf {
                 if (ReferenceEquals(pictureRequest, request)) pictureRequest = null;
                 request.Dispose();
             }
+        }
+
+        void UpdateViewerPosition(BitmapSource bitmap) {
+            var label = (position + 1) + " / " + sequence.Count;
+            if (bitmap != null) label += "  ·  " + bitmap.PixelWidth + " × " + bitmap.PixelHeight;
+            Find<TextBlock>("ImageIndex").Text = label;
+            Find<Button>("Prev").IsEnabled = position > 0;
+            Find<Button>("Next").IsEnabled = position < sequence.Count - 1;
         }
 
         void HandleKeys(object sender, KeyEventArgs e) {
