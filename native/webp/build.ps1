@@ -28,7 +28,7 @@ if (!(Test-Path -LiteralPath $source)) {
         Move-Item -LiteralPath (Join-Path $stage $name) -Destination $source
     } finally { Remove-Item -LiteralPath $stage -Recurse -Force }
 }
-$cmake = (Get-Command cmake.exe -CommandType Application -ErrorAction Stop).Source
+$cmake = (Get-Command cmake.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
 $build = Join-Path $cache 'build-x64'
 & $cmake -S $PSScriptRoot -B $build -A x64 "-DWEBP_SOURCE=$source" | Out-Host
 if ($LASTEXITCODE) { throw "Configuring WebP decoder failed ($LASTEXITCODE)." }
