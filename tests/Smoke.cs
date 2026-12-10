@@ -930,8 +930,13 @@ namespace FrameShelf {
                 var surface = menu.Template.FindName("MenuSurface", menu) as Border;
                 Assert(surface != null && surface.CornerRadius.TopLeft >= 8 && Equals(surface.Background, Theme.Brush("MenuGlass")),
                     "native search text menu uses the shared rounded dark surface");
-                Assert(menu.Items.OfType<MenuItem>().Any(item => item.Template.FindName("MenuRow", item) != null),
-                    "native editing menu entries use the shared row template");
+                await WaitFor(() => {
+                    menu.UpdateLayout();
+                    return menu.Items.OfType<MenuItem>().All(item => {
+                        item.ApplyTemplate();
+                        return item.Template?.FindName("MenuRow", item) is Border;
+                    });
+                }, "native editing menu entries use the shared row template");
                 await CaptureSurface(menu, "text-menu-dark");
                 Theme.Apply(false, true);
                 await WaitFor(() => ((SolidColorBrush)surface.Background).Color == SystemColors.MenuColor,

@@ -35,7 +35,7 @@ namespace FrameShelf {
             if (!(Application.Current.TryFindResource(typeof(MenuItem)) is Style itemStyle)) return;
             foreach (var control in menu.Items) {
                 var item = control as MenuItem;
-                if (item != null && item.Style == null && item.GetType().Assembly == typeof(MenuItem).Assembly)
+                if (item != null && item.GetType() != typeof(MenuItem) && item.GetType().Assembly == typeof(MenuItem).Assembly)
                     item.Style = itemStyle;
             }
         }
