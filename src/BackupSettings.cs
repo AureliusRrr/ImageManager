@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using Forms = System.Windows.Forms;
@@ -105,23 +106,36 @@ namespace FrameShelf {
             catch (UnauthorizedAccessException) { }
         }
 
-        UIElement SettingsLibrary(Window dlg) {
+        UIElement SettingsLibrary() {
             var panel = new StackPanel();
             var paths = new ListBox { Margin = new Thickness(0, 12, 0, 8), MinHeight = 85, MaxHeight = 145, ItemsSource = library.Roots() };
             panel.Children.Add(paths);
-            var sources = new StackPanel { Orientation = Orientation.Horizontal };
+            var sources = new WrapPanel();
             var add = new Button { Content = "添加目录" };
             var remove = new Button { Content = "停止扫描", Margin = new Thickness(8,0,0,0), IsEnabled = false };
             var scan = new Button { Content = "重新扫描", Margin = new Thickness(8,0,0,0) };
             sources.Children.Add(add); sources.Children.Add(remove); sources.Children.Add(scan); panel.Children.Add(sources);
 
-            add.Click += (s,e) => { dlg.Close(); AddDirectory(); };
-            scan.Click += async (s,e) => { dlg.Close(); await Scan(); };
+            var feedback = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,8,0,0) };
+            feedback.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            feedback.SetBinding(TextBlock.TextProperty, new Binding("Text") { Source = Find<TextBlock>("Status") });
+            panel.Children.Add(feedback);
+            add.Click += async (s,e) => {
+                sources.IsEnabled = false;
+                try { await AddDirectoryCore(false); paths.ItemsSource = library.Roots(); }
+                catch (Exception error) { MessageBox.Show(this, error.Message, "添加目录"); }
+                finally { sources.IsEnabled = true; }
+            };
+            scan.Click += async (s,e) => {
+                sources.IsEnabled = false;
+                try { await Scan(); }
+                finally { sources.IsEnabled = true; }
+            };
             paths.SelectionChanged += (s,e) => remove.IsEnabled = paths.SelectedItem != null;
             remove.Click += (s,e) => ReportErrors(() => {
                 var path = paths.SelectedItem as string;
                 if (path == null) return;
-                if (MessageBox.Show(dlg,"停止从这个目录收录新图？已入库的图片和收藏会保留。","停止扫描",
+                if (MessageBox.Show(this,"停止从这个目录收录新图？已入库的图片和收藏会保留。","停止扫描",
                     MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No) != MessageBoxResult.Yes) return;
                 library.RemoveRoot(path);
                 paths.ItemsSource = library.Roots();
@@ -130,12 +144,12 @@ namespace FrameShelf {
             return SettingsCard("扫描目录", "帧集会收录这些目录及其子目录中的图片，不移动原文件。", panel);
         }
 
-        UIElement SettingsBackup(Window dlg) {
+        UIElement SettingsBackup() {
             var panel = new StackPanel();
             var backupPath = new TextBlock { Margin = new Thickness(0,8,0,3), TextWrapping = TextWrapping.Wrap };
             var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,0,0,10) };
             panel.Children.Add(backupPath); panel.Children.Add(status);
-            var actions = new StackPanel { Orientation = Orientation.Horizontal };
+            var actions = new WrapPanel();
             var change = new Button { Content = "更改位置…" };
             var save = new Button { Content = "立即备份", Margin = new Thickness(8,0,0,0) };
             var restore = new Button { Content = "从备份恢复…", Margin = new Thickness(8,0,0,0) };
@@ -149,7 +163,7 @@ namespace FrameShelf {
             refreshBackup();
             change.Click += (s,e) => ReportErrors(() => {
                 using (var picker = new Forms.FolderBrowserDialog { Description = "选择存放图库备份的文件夹", SelectedPath = BackupFolder }) {
-                    if (picker.ShowDialog(new NativeOwner(dlg)) != Forms.DialogResult.OK) return;
+                    if (picker.ShowDialog(new NativeOwner(this)) != Forms.DialogResult.OK) return;
                     if (string.Equals(Path.GetFullPath(picker.SelectedPath).TrimEnd('\\'), Path.GetFullPath(library.Home).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
                         throw new IOException("请选择图库目录以外的位置。");
                     library.SetPref("backupFolder",picker.SelectedPath);
@@ -170,9 +184,8 @@ namespace FrameShelf {
                 actions.IsEnabled = true;
             };
             restore.Click += async (s,e) => {
-                string picked = ChooseBackup(dlg);
+                string picked = ChooseBackup(this);
                 if (picked == null) return;
-                dlg.Close();
                 await RestoreBackup(picked);
             };
             return SettingsCard("图库备份", "备份收藏、添加日期和设置。原图请另行备份。", panel);
@@ -213,6 +226,7 @@ namespace FrameShelf {
             if (picked == null || restoring) return;
             if (library.HasBackupContent && MessageBox.Show(this,"用选中的备份恢复图库？恢复前会保存当前图库的副本。",
                 "恢复图库",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            CloseSettings();
             restoring = true;
             shell.IsEnabled = false;
             var status = Find<TextBlock>("Status");

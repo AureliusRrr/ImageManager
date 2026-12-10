@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([version]$ReleaseVersion = '1.1.12', [string]$ReleaseDirectory, [string]$ISCC = $env:INNO_ISCC)
+param([version]$ReleaseVersion = '1.1.13', [string]$ReleaseDirectory, [string]$ISCC = $env:INNO_ISCC)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 if (!$ReleaseDirectory) { $ReleaseDirectory = Join-Path $root 'out\release' }

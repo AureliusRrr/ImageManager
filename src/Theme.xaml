@@ -168,6 +168,132 @@
     </Setter>
   </Style>
 
+  <!-- One popup material for context menus, flyouts and option lists. -->
+  <Style x:Key="MenuMaterial" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource MenuGlass}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource MenuEdge}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="CornerRadius" Value="11"/>
+    <Setter Property="Padding" Value="5"/>
+    <Setter Property="Effect" Value="{DynamicResource MenuShadow}"/>
+    <Setter Property="SnapsToDevicePixels" Value="True"/>
+  </Style>
+
+  <Style TargetType="ContextMenu">
+    <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="Foreground" Value="{DynamicResource MenuInk}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ContextMenu">
+          <Border x:Name="MenuSurface" Style="{StaticResource MenuMaterial}" Margin="5" MinWidth="188">
+            <ScrollViewer Focusable="False" CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" KeyboardNavigation.TabNavigation="Cycle"
+                              Grid.IsSharedSizeScope="True"/>
+            </ScrollViewer>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <!-- Menu containers use this key instead of the implicit Separator style. -->
+  <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Separator">
+          <Border Height="1" Margin="7,4" Background="{DynamicResource MenuDivider}" SnapsToDevicePixels="True"/>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
+  <Style TargetType="MenuItem">
+    <Setter Property="Foreground" Value="{DynamicResource MenuInk}"/>
+    <Setter Property="FontFamily" Value="{StaticResource UiFont}"/>
+    <Setter Property="FontSize" Value="13"/>
+    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="MenuItem">
+          <Grid>
+            <Border x:Name="MenuRow" Background="Transparent" CornerRadius="6" Padding="9,4" MinHeight="30"
+                    SnapsToDevicePixels="True">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" SharedSizeGroup="MenuMarkerColumn"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid x:Name="Marker" Width="16" Margin="0,0,7,0" VerticalAlignment="Center">
+                  <ContentPresenter x:Name="ItemIcon" ContentSource="Icon"/>
+                  <Path x:Name="Check" Data="M1,5 L5,9 12,1" StrokeThickness="1.5" StrokeStartLineCap="Round"
+                        StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center"
+                        Stroke="{TemplateBinding Foreground}" Visibility="Collapsed"/>
+                </Grid>
+                <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+                <TextBlock x:Name="Gesture" Grid.Column="2" Text="{TemplateBinding InputGestureText}" Margin="22,0,0,0"
+                           Foreground="{DynamicResource MenuMuted}" VerticalAlignment="Center"/>
+                <Path x:Name="Arrow" Grid.Column="3" Data="M0,0 L4,4 0,8" StrokeThickness="1.3" Margin="14,0,2,0"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                      Stroke="{TemplateBinding Foreground}" VerticalAlignment="Center" Visibility="Collapsed"/>
+              </Grid>
+            </Border>
+            <Popup x:Name="PART_Popup" Placement="Right" PlacementTarget="{Binding ElementName=MenuRow}"
+                   Focusable="False" AllowsTransparency="True" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
+                   HorizontalOffset="-5" VerticalOffset="-10"
+                   PopupAnimation="{DynamicResource {x:Static SystemParameters.MenuPopupAnimationKey}}">
+              <Border x:Name="SubmenuSurface" Style="{StaticResource MenuMaterial}" Margin="5" MinWidth="172">
+                <ScrollViewer Focusable="False" CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <ItemsPresenter x:Name="ItemsPresenter" Grid.IsSharedSizeScope="True"
+                                  KeyboardNavigation.DirectionalNavigation="Cycle" KeyboardNavigation.TabNavigation="Cycle"/>
+                </ScrollViewer>
+              </Border>
+            </Popup>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property="Icon" Value="{x:Null}"/>
+                <Condition Property="IsCheckable" Value="False"/>
+              </MultiTrigger.Conditions>
+              <Setter TargetName="Marker" Property="Visibility" Value="Collapsed"/>
+            </MultiTrigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+              <Setter TargetName="ItemIcon" Property="Visibility" Value="Collapsed"/>
+            </Trigger>
+            <Trigger Property="InputGestureText" Value=""><Setter TargetName="Gesture" Property="Visibility" Value="Collapsed"/></Trigger>
+            <Trigger Property="HasItems" Value="True"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
+            <Trigger Property="IsHighlighted" Value="True">
+              <Setter TargetName="MenuRow" Property="Background" Value="{DynamicResource MenuHighlight}"/>
+              <Setter TargetName="Gesture" Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
+              <Setter Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="MenuRow" Property="Background" Value="{DynamicResource MenuHighlight}"/>
+              <Setter TargetName="Gesture" Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
+              <Setter Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
+            </Trigger>
+            <Trigger Property="IsSubmenuOpen" Value="True">
+              <Setter TargetName="MenuRow" Property="Background" Value="{DynamicResource MenuHighlight}"/>
+              <Setter TargetName="Gesture" Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
+              <Setter Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="MenuRow" Property="Background" Value="Transparent"/>
+              <Setter TargetName="Gesture" Property="Foreground" Value="{DynamicResource MenuDisabled}"/>
+              <Setter Property="Foreground" Value="{DynamicResource MenuDisabled}"/>
+            </Trigger>
+            <Trigger Property="Icon" Value="{x:Null}"><Setter TargetName="ItemIcon" Property="Visibility" Value="Collapsed"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style TargetType="ComboBoxItem">
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="Padding" Value="10,7"/>
@@ -178,11 +304,14 @@
             <ContentPresenter VerticalAlignment="Center"/>
           </Border>
           <ControlTemplate.Triggers>
-            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Fill" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Fill" Property="Background" Value="{DynamicResource MenuHighlight}"/>
+              <Setter Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
+            </Trigger>
             <Trigger Property="IsSelected" Value="True">
               <Setter TargetName="Fill" Property="Background" Value="{DynamicResource Tint}"/>
               <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
             </Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource MenuDisabled}"/></Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
@@ -218,9 +347,10 @@
                                   ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
               </DockPanel>
             </Border>
-            <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}">
-              <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
-                      Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="10" Padding="4" Margin="0,4,0,0">
+            <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                   HorizontalOffset="-5">
+              <Border x:Name="OptionsSurface" Style="{StaticResource MenuMaterial}" MinWidth="{TemplateBinding ActualWidth}"
+                      MaxHeight="{TemplateBinding MaxDropDownHeight}" Margin="5,4,5,6">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" CanContentScroll="True">
                   <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
                 </ScrollViewer>

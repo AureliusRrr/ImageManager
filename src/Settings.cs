@@ -4,21 +4,35 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Input;
+using System.Windows.Threading;
 
 namespace FrameShelf {
     internal sealed partial class MainWindow {
+        ListBox settingsNav;
+        IInputElement settingsReturnFocus;
+        Visibility galleryBeforeSettings, viewerBeforeSettings;
+        bool SettingsOpen { get { return settingsNav != null; } }
+
         void OpenSettings() { OpenSettingsAt(0); }
 
         void OpenSettingsAt(int firstPage) {
+            if (closing || restoring || batchActive) return;
+            if (SettingsOpen) {
+                settingsNav.SelectedIndex = firstPage;
+                return;
+            }
             var layout = new Grid { Name = "SettingsLayout" };
             layout.SetResourceReference(Panel.BackgroundProperty, "Base");
             layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(184) });
             layout.ColumnDefinitions.Add(new ColumnDefinition());
-            var dlg = Dialog("图库设置", layout, 820);
-            dlg.SizeToContent = SizeToContent.Manual;
-            dlg.Height = 570; dlg.MinHeight = 420; dlg.MinWidth = 620; dlg.ResizeMode = ResizeMode.CanResize;
-            dlg.SetResourceReference(BackgroundProperty, "Base");
-            dlg.SetResourceReference(ForegroundProperty, "Ink");
+            KeyboardNavigation.SetTabNavigation(layout, KeyboardNavigationMode.Cycle);
+            layout.KeyDown += (s,e) => {
+                // Let an open dropdown consume Escape before going back.
+                if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
+                CloseSettings();
+                e.Handled = true;
+            };
 
             var sidebar = new DockPanel { Margin = new Thickness(13,18,13,12) };
             var left = new Border { Child = sidebar, BorderThickness = new Thickness(0,0,1,0) };
@@ -26,11 +40,15 @@ namespace FrameShelf {
             left.SetResourceReference(Border.BorderBrushProperty, "Edge");
             layout.Children.Add(left);
 
-            var title = new TextBlock { Text = "设置", FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(7,0,0,22) };
+            var back = new Button { Name = "SettingsBack", Margin = new Thickness(0,0,0,14) };
+            Theme.Nav(back, "\uE72B", "返回", false);
+            AutomationProperties.SetName(back, "返回上一页");
+            back.ToolTip = "返回上一页 (Esc)";
+            DockPanel.SetDock(back, Dock.Top); sidebar.Children.Add(back);
+            back.Click += (s,e) => CloseSettings();
+
+            var title = new TextBlock { Text = "设置", FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(7,0,0,16) };
             DockPanel.SetDock(title, Dock.Top); sidebar.Children.Add(title);
-            var close = new Button { Content = "完成", IsCancel = true, HorizontalAlignment = HorizontalAlignment.Stretch };
-            DockPanel.SetDock(close, Dock.Bottom); sidebar.Children.Add(close);
-            close.Click += (s,e) => dlg.Close();
 
             var nav = new ListBox { Name = "SettingsNav", Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = Brushes.Transparent };
             nav.Style = (Style)Application.Current.FindResource("SettingsNavigation");
@@ -64,7 +82,7 @@ namespace FrameShelf {
             var scroller = new ScrollViewer { Content = surface, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             Grid.SetColumn(scroller, 1); layout.Children.Add(scroller);
             Func<UIElement>[] pages = {
-                () => SettingsAppearance(dlg), () => SettingsLibrary(dlg), () => SettingsBackup(dlg),
+                SettingsAppearance, SettingsLibrary, SettingsBackup,
                 SettingsUpdates, () => SettingsAbout(() => nav.SelectedIndex = 3)
             };
             var cached = new UIElement[pages.Length];
@@ -76,7 +94,41 @@ namespace FrameShelf {
                 scroller.ScrollToTop();
             };
             nav.SelectedIndex = firstPage;
-            dlg.ShowDialog();
+            var host = Find<ContentControl>("SettingsHost");
+            var libraryPage = Find<Grid>("LibraryPage");
+            var viewerPage = Find<Grid>("ViewerPage");
+            settingsReturnFocus = Keyboard.FocusedElement;
+            galleryBeforeSettings = libraryPage.Visibility;
+            viewerBeforeSettings = viewerPage.Visibility;
+            settingsNav = nav;
+            // Keep the gallery arranged, with the same viewport and selected items.
+            // Hidden (rather than collapsed or removed) also takes it out of hit testing.
+            libraryPage.Visibility = Visibility.Hidden;
+            if (viewerBeforeSettings == Visibility.Visible) viewerPage.Visibility = Visibility.Hidden;
+            ShowDropHint(false);
+            host.Content = layout;
+            host.Visibility = Visibility.Visible;
+            Theme.ApplyFrame(this);
+            back.Focus();
+        }
+
+        void CloseSettings() {
+            if (!SettingsOpen || restoring || closing) return;
+            var host = Find<ContentControl>("SettingsHost");
+            host.Visibility = Visibility.Collapsed;
+            host.Content = null;
+            settingsNav = null;
+            Find<Grid>("LibraryPage").Visibility = galleryBeforeSettings;
+            Find<Grid>("ViewerPage").Visibility = viewerBeforeSettings;
+            Theme.ApplyFrame(this, position >= 0);
+            var prior = settingsReturnFocus as UIElement;
+            settingsReturnFocus = null;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => {
+                if (SettingsOpen || closing) return;
+                if (prior != null && prior.IsVisible && prior.IsEnabled && prior.Focus()) return;
+                if (position >= 0) stage.Focus();
+                else Find<Button>("SettingsButton").Focus();
+            }));
         }
 
         static Border SettingsCard(string title, string description, UIElement controls) {
@@ -97,10 +149,10 @@ namespace FrameShelf {
         void ApplyAppearance() {
             string choice = library.Pref("appearanceTheme");
             Theme.Apply(choice == "light" ? (bool?)false : choice == "dark" ? (bool?)true : null);
-            Theme.ApplyFrame(this, position >= 0);
+            Theme.ApplyFrame(this, position >= 0 && !SettingsOpen);
         }
 
-        UIElement SettingsAppearance(Window dlg) {
+        UIElement SettingsAppearance() {
             var panel = new StackPanel();
             string[] choices = { "system", "light", "dark" };
             var appearance = new ComboBox { Name = "AppearanceTheme", Width = 176, HorizontalAlignment = HorizontalAlignment.Left,
@@ -110,7 +162,7 @@ namespace FrameShelf {
                 if (appearance.SelectedIndex < 0) return;
                 ReportErrors(() => {
                     library.SetPref("appearanceTheme", choices[appearance.SelectedIndex]);
-                    ApplyAppearance(); Theme.ApplyFrame(dlg);
+                    ApplyAppearance();
                 });
             };
             panel.Children.Add(SettingsCard("应用主题", "可跟随 Windows，也可固定浅色或深色。启用 Windows 对比度主题时优先使用系统配色。", appearance));
@@ -125,7 +177,7 @@ namespace FrameShelf {
             var strip = new CheckBox { Name = "AppearanceFilm", Content = "显示底部缩略图条", IsChecked = ShowViewerFilm };
             RoutedEventHandler filmChanged = (s,e) => ReportErrors(() => {
                 library.SetPref("viewerFilm", strip.IsChecked == true ? "1" : "0");
-                film.Visibility = ShowViewerFilm ? Visibility.Visible : Visibility.Collapsed;
+                film.Visibility = !fullscreenViewer && ShowViewerFilm ? Visibility.Visible : Visibility.Collapsed;
             });
             strip.Checked += filmChanged; strip.Unchecked += filmChanged;
             panel.Children.Add(SettingsCard("大图浏览", "隐藏缩略图条可留出更多画面；仍可用左右箭头切图。", strip));
