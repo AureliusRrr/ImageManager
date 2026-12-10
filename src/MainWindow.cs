@@ -87,7 +87,12 @@ namespace FrameShelf {
             Bind("RecentButton", () => Navigate(Recent));
             Bind("FavoritesButton", () => Navigate(Favorites));
             Bind("NewAlbum", CreateAlbum);
-            Bind("OpenImage", OpenImage); Bind("AddRoot", AddDirectory); Bind("EmptyAdd", AddDirectory);
+            CommandBindings.Add(new CommandBinding(ApplicationCommands.Open,
+                (s, e) => { ReportErrors(OpenImage); e.Handled = true; },
+                (s, e) => { e.CanExecute = CanOpenImage; e.Handled = true; }));
+            InputBindings.Add(new KeyBinding(ApplicationCommands.Open, Key.O, ModifierKeys.Control));
+            Find<Button>("OpenImage").Command = ApplicationCommands.Open;
+            Bind("AddRoot", AddDirectory); Bind("EmptyAdd", AddDirectory);
             Bind("BatchMenu", () => OpenGalleryMenu(Find<Button>("BatchMenu"), PlacementMode.Bottom));
             Bind("SettingsButton", OpenSettings);
             Bind("UpdateNotice", OpenUpdateSettings);

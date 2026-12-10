@@ -70,10 +70,10 @@ namespace FrameShelf {
             return dialog.ShowDialog(this) == true ? dialog.FileName : null;
         }
 
-        bool CanOpenFromGallery { get { return position < 0 && !SettingsOpen && !closing && !batchActive && !restoring; } }
+        bool CanOpenImage { get { return !SettingsOpen && !closing && !batchActive && !restoring && !loadingFavorite; } }
 
         void OpenImage() {
-            if (!CanOpenFromGallery) return;
+            if (!CanOpenImage) return;
             string path = pickImage();
             if (!string.IsNullOrEmpty(path)) OpenExternal(path);
         }
@@ -91,7 +91,7 @@ namespace FrameShelf {
 
         void PreviewImageDrop(object sender, DragEventArgs e) {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop, false)) return;
-            bool accepted = CanOpenFromGallery && (e.AllowedEffects & DragDropEffects.Copy) != 0 && GetDropImage(e.Data) != null;
+            bool accepted = CanOpenImage && (e.AllowedEffects & DragDropEffects.Copy) != 0 && GetDropImage(e.Data) != null;
             ShowDropHint(accepted);
             e.Effects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
@@ -102,21 +102,25 @@ namespace FrameShelf {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop, false)) return;
             e.Effects = DragDropEffects.None;
             e.Handled = true;
-            if (!CanOpenFromGallery || (e.AllowedEffects & DragDropEffects.Copy) == 0) return;
+            if (!CanOpenImage || (e.AllowedEffects & DragDropEffects.Copy) == 0) return;
             if (OpenDroppedImage(e.Data)) e.Effects = DragDropEffects.Copy;
         }
 
         internal bool OpenDroppedImage(IDataObject data) {
-            string path = CanOpenFromGallery ? GetDropImage(data) : null;
+            string path = CanOpenImage ? GetDropImage(data) : null;
             if (path == null) return false;
-            ReportErrors(() => OpenExternal(path));
-            return position >= 0;
+            bool opened = false;
+            ReportErrors(() => { OpenExternal(path); opened = true; });
+            return opened;
         }
 
         void OpenExternal(string suppliedPath) {
             var path = Path.GetFullPath(suppliedPath);
             if (!Library.Supported(path) || !File.Exists(path)) throw new IOException("找不到图片，或图片格式不受支持。");
             var first = library.PreviewFile(path);
+            if (position >= 0 && !external) library.SetPref("viewer", "");
+            // A previously opened folder must not replace the new picture's filmstrip.
+            siblingRequest?.Cancel();
             OpenViewer(new[] { first }, first, true);
             _ = LoadSiblings(first);
         }
@@ -405,8 +409,6 @@ namespace FrameShelf {
                     ZoomBy(e.Key == Key.Add || e.Key == Key.OemPlus ? 1 : -1, 0, 0);
                 }
                 else return;
-            } else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) {
-                ReportErrors(OpenImage);
             } else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) {
                 searchBox.Focus();
                 searchBox.SelectAll();

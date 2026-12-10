@@ -139,7 +139,8 @@ namespace FrameShelf {
                                 await WaitFor(() => library.ByPath(externalPath)?.Favorite == true && ((Button)shell.FindName("Heart")).IsEnabled, "external favorite is added");
                                 external.Close(); external.WaitForWork();
                                 using(var settingsLibrary=new Library(Path.Combine(output,"settings-library"))) {
-                                    var settingsWindow=new MainWindow(settingsLibrary,null,backupFolder, () => neighbor) {ShowInTaskbar=false,ShowActivated=false};
+                                    string pickedImage = neighbor;
+                                    var settingsWindow=new MainWindow(settingsLibrary,null,backupFolder, () => pickedImage) {ShowInTaskbar=false,ShowActivated=false};
                                     settingsWindow.Show();
                                     try {
                                         var settingsShell = (Grid)settingsWindow.Content;
@@ -147,9 +148,36 @@ namespace FrameShelf {
                                         Click((Button)settingsShell.FindName("OpenImage"));
                                         await WaitFor(() => viewer.IsVisible && ((Image)settingsShell.FindName("FullImage")).Source != null,
                                             "the gallery Open Image button opens the chosen file");
-                                        Assert(((TextBlock)settingsShell.FindName("ImageName")).Text == Path.GetFileName(neighbor)
-                                            && settingsLibrary.ByPath(neighbor) == null, "opening a file from the gallery does not import it");
-                                        Press((Grid)settingsShell.FindName("CanvasArea"), Key.Escape);
+                                        var stage = (Grid)settingsShell.FindName("CanvasArea");
+                                        var name = (TextBlock)settingsShell.FindName("ImageName");
+                                        var film = (ListBox)settingsShell.FindName("Film");
+                                        var handle = new System.Windows.Interop.WindowInteropHelper(settingsWindow).Handle;
+                                        Assert(name.Text == Path.GetFileName(neighbor) && settingsLibrary.ByPath(neighbor) == null,
+                                            "opening a file from the gallery does not import it");
+
+                                        var openGesture = settingsWindow.InputBindings.OfType<KeyBinding>().Single(b =>
+                                            b.Key == Key.O && b.Modifiers == ModifierKeys.Control);
+                                        pickedImage = externalPath;
+                                        Assert(openGesture.Command == ApplicationCommands.Open && ApplicationCommands.Open.CanExecute(null, stage),
+                                            "Ctrl+O is enabled while a photo is displayed");
+                                        ApplicationCommands.Open.Execute(null, stage);
+                                        Assert(name.Text == Path.GetFileName(externalPath), "the Ctrl+O command opens another photo without leaving the viewer");
+
+                                        string otherFolder = Directory.CreateDirectory(Path.Combine(output, "switch-viewer")).FullName;
+                                        string otherPath = Path.Combine(otherFolder, "new-folder.jpg");
+                                        string otherNext = Path.Combine(otherFolder, "next.jpg");
+                                        File.Copy(neighbor, otherPath);
+                                        File.Copy(neighbor, otherNext);
+                                        Assert(settingsWindow.OpenDroppedImage(new DataObject(DataFormats.FileDrop, new[] { otherPath })),
+                                            "dropping a different file directly replaces the displayed photo");
+                                        await WaitFor(() => name.Text == Path.GetFileName(otherPath) && film.Items.Count == 2 &&
+                                            film.Items.OfType<Photo>().All(p => Path.GetDirectoryName(p.FilePath) == otherFolder),
+                                            "switching folders shows only the latest picture and its neighbors");
+                                        await Task.Delay(150);
+                                        Assert(film.Items.OfType<Photo>().All(p => Path.GetDirectoryName(p.FilePath) == otherFolder) &&
+                                            handle == new System.Windows.Interop.WindowInteropHelper(settingsWindow).Handle && settingsLibrary.ByPath(otherPath) == null,
+                                            "the old folder cannot refill the filmstrip and the original window is reused without importing");
+                                        Press(stage, Key.Escape);
                                         await WaitFor(() => !viewer.IsVisible, "the opened image returns to the gallery");
                                         var many = new DataObject(DataFormats.FileDrop, new[] { neighbor, externalPath });
                                         var unsupported = new DataObject(DataFormats.FileDrop, new[] { Path.Combine(outsideFolder, "not-an-image.txt") });
@@ -393,6 +421,7 @@ namespace FrameShelf {
             Click(settings);
             await WaitFor(() => host.IsVisible && host.Content is Grid, "Settings replaces the gallery in the main window");
             var layout = (Grid)host.Content;
+            Assert(!ApplicationCommands.Open.CanExecute(null, host), "the picture-open shortcut is ignored while Settings is active");
             Assert(layout.Name == "SettingsLayout" && !galleryPage.IsVisible &&
                 new System.Windows.Interop.WindowInteropHelper(owner).Handle == handle &&
                 !owner.OwnedWindows.OfType<Window>().Any(x => x.IsVisible), "Settings uses the original native window, not a dialog");
