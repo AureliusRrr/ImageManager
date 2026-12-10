@@ -64,16 +64,16 @@ Root: HKCU; Subkey: "Software\FrameShelf\Capabilities"; ValueType: string; Value
 Root: HKCU; Subkey: "Software\FrameShelf\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "FrameShelf local image library"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "FrameShelf"; ValueData: "Software\FrameShelf\Capabilities"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\Applications\FrameShelf.exe\SupportedTypes"; ValueName: ".jpg"; ValueType: string
-Root: HKCU; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueName: "FrameShelf.Image"; ValueType: none; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueName: "FrameShelf.Image"; ValueType: string; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\FrameShelf\Capabilities\FileAssociations"; ValueName: ".jpg"; ValueType: string; ValueData: "FrameShelf.Image"
 Root: HKCU; Subkey: "Software\Classes\Applications\FrameShelf.exe\SupportedTypes"; ValueName: ".jpeg"; ValueType: string
-Root: HKCU; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueName: "FrameShelf.Image"; ValueType: none; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueName: "FrameShelf.Image"; ValueType: string; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\FrameShelf\Capabilities\FileAssociations"; ValueName: ".jpeg"; ValueType: string; ValueData: "FrameShelf.Image"
 Root: HKCU; Subkey: "Software\Classes\Applications\FrameShelf.exe\SupportedTypes"; ValueName: ".png"; ValueType: string
-Root: HKCU; Subkey: "Software\Classes\.png\OpenWithProgids"; ValueName: "FrameShelf.Image"; ValueType: none; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.png\OpenWithProgids"; ValueName: "FrameShelf.Image"; ValueType: string; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\FrameShelf\Capabilities\FileAssociations"; ValueName: ".png"; ValueType: string; ValueData: "FrameShelf.Image"
 Root: HKCU; Subkey: "Software\Classes\Applications\FrameShelf.exe\SupportedTypes"; ValueName: ".webp"; ValueType: string
-Root: HKCU; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueName: "FrameShelf.Image"; ValueType: none; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueName: "FrameShelf.Image"; ValueType: string; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\FrameShelf\Capabilities\FileAssociations"; ValueName: ".webp"; ValueType: string; ValueData: "FrameShelf.Image"
 
 [Code]
