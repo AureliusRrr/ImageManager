@@ -132,9 +132,8 @@ namespace FrameShelf {
                         if (Library.Supported(path) && !string.Equals(path, first.FilePath, StringComparison.OrdinalIgnoreCase))
                             paths.Add(path);
                     }
-                    paths.Sort(StringComparer.CurrentCultureIgnoreCase);
                     var items = new List<Photo>(paths.Count);
-                    foreach (var path in paths) {
+                    foreach (var path in paths.OrderBy(Path.GetFileName, FileNameOrder.Logical).ThenBy(p => p, StringComparer.Ordinal)) {
                         token.ThrowIfCancellationRequested();
                         if (path == first.FilePath) { items.Add(first); continue; }
                         try { items.Add(library.PreviewFile(path)); }

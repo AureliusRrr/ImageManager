@@ -87,9 +87,10 @@ namespace FrameShelf {
             string data = Path.Combine(output, "data");
             string outsideFolder = Path.Combine(output, "external-viewer");
             Directory.CreateDirectory(outsideFolder);
-            string externalPath = Path.Combine(outsideFolder, "external-workflow.png");
-            string neighbor = Path.Combine(outsideFolder, "neighbor.jpg");
+            string externalPath = Path.Combine(outsideFolder, "外部图片-1.png");
+            string neighbor = Path.Combine(outsideFolder, "外部图片-2.jpg");
             File.Copy(Path.Combine(demo, "study-5.jpg"), neighbor);
+            File.Copy(neighbor, Path.Combine(outsideFolder, "外部图片-10.jpg"));
             File.WriteAllText(Path.Combine(outsideFolder, "not-an-image.txt"), "ignored");
             File.WriteAllBytes(externalPath, Convert.FromBase64String(WorkflowPng));
             byte[] externalHash = Sha256(externalPath);
@@ -127,10 +128,10 @@ namespace FrameShelf {
                                 await WaitFor(() => ((Image)shell.FindName("FullImage")).Source != null, "external photo loads");
                                 var nextPhoto = (Button)shell.FindName("Next");
                                 await WaitFor(() => nextPhoto.IsEnabled, "external navigation becomes available");
-                                Assert(strip.Items.Count == 2 && imageName.Text == Path.GetFileName(externalPath),
+                                Assert(strip.Items.Count == 3 && imageName.Text == Path.GetFileName(externalPath),
                                     "external scan excludes other file types and keeps the requested image selected");
                                 Click(nextPhoto);
-                                await WaitFor(() => imageName.Text == Path.GetFileName(neighbor), "next opens the neighboring image");
+                                await WaitFor(() => imageName.Text == Path.GetFileName(neighbor), "next opens image 2 before image 10");
                                 Click((Button)shell.FindName("Prev"));
                                 await WaitFor(() => imageName.Text == Path.GetFileName(externalPath), "previous returns to the requested image");
                                 Assert(library.ByPath(externalPath) == null, "external preview is not indexed");
@@ -235,6 +236,13 @@ namespace FrameShelf {
             var newest = new Photo { FilePath = Path.Combine("旅行", "Sunrise.JPG"), Added = 3, Stamp = 10, Size = 11 };
             var portrait = new Photo { FilePath = Path.Combine("旅行", "Portrait.jpg"), Added = 2, Stamp = 20, Size = 30, Missing = true };
             var oldest = new Photo { FilePath = Path.Combine("参考", "Archive.png"), Added = 1, Stamp = 30, Size = 20 };
+            var numbered = new List<Photo> {
+                new Photo { FilePath = Path.Combine("旅行", "相册-10.jpg") },
+                new Photo { FilePath = Path.Combine("旅行", "相册-2.jpg") },
+                new Photo { FilePath = Path.Combine("旅行", "相册-1.jpg") }
+            };
+            Assert(GalleryQuery.Apply(numbered, "", GallerySort.Name, FileAvailability.All)
+                .SequenceEqual(new[] { numbered[2], numbered[1], numbered[0] }), "gallery sorts numbered file names as 1, 2, 10");
             var photos = new List<Photo> { newest, portrait, oldest };
             Assert(GalleryQuery.Apply(photos, "  .jpg  旅行\t", GallerySort.Name, FileAvailability.All).SequenceEqual(new[] { portrait, newest }),
                 "gallery search combines folder and file terms independently of case and sorts by name");
