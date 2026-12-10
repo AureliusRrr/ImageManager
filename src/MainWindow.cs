@@ -220,7 +220,8 @@ namespace FrameShelf {
                     bool retry = await scanTask;
                     if (retry) nextSweep = DateTime.UtcNow.AddSeconds(2);
                     if (closing) return;
-                    if (displayedRevision != library.Revision) RefreshAfterFiles();
+                    if (loadingFavorite) SignalScan();
+                    else if (displayedRevision != library.Revision) RefreshAfterFiles();
                     UpdateWatches();
                 } catch (OperationCanceledException) { }
                 catch (Exception error) {
@@ -233,6 +234,8 @@ namespace FrameShelf {
             try { scanTask?.GetAwaiter().GetResult(); }
             catch (OperationCanceledException) { }
             catch (Exception) { /* Scan reports its own failure while the window is open. */ }
+            try { replicaTask?.GetAwaiter().GetResult(); }
+            catch (IOException) { /* A closing window no longer needs to refresh. */ }
             foreach (var worker in siblingWorkers) {
                 try { worker.GetAwaiter().GetResult(); }
                 catch (OperationCanceledException) { }

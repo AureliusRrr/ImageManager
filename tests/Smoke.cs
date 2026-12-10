@@ -710,6 +710,15 @@ namespace FrameShelf {
             Assert(Math.Abs(zoom.ScaleX - 1) < 0.001, "keyboard minus undoes wheel zoom");
             Press(stage, Key.Add);
             Assert(Math.Abs(zoom.ScaleX - 1.18) < 0.001, "keyboard plus zooms without a mouse");
+            var decoded = full.Source;
+            using (var other = new Library(library.Home)) {
+                other.SetFavorite(other.ById(photo.Id), false);
+                await WaitFor(() => (string)heart.ToolTip == "收藏 (F)", "an open viewer reflects unfavoriting from another library connection");
+                Assert(ReferenceEquals(decoded, full.Source) && Math.Abs(zoom.ScaleX - 1.18) < 0.001,
+                    "synchronizing a favorite never reloads the picture or resets zoom");
+                other.SetFavorite(other.ById(photo.Id), true);
+                await WaitFor(() => (string)heart.ToolTip == "取消收藏 (F)", "an open viewer reflects favoriting from another library connection");
+            }
             Press(gallery, Key.Right);
             await WaitFor(() => full.Source != null && ((TextBlock)shell.FindName("ImageName")).Text != photo.Name, "arrow key advances");
             Assert((string)fit.Content == "适应窗口", "next photo begins at fit");
