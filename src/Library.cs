@@ -34,7 +34,9 @@ namespace FrameShelf {
         readonly object gate = new object();
         public readonly string Home;
         long revision;
-        public long Revision {get {lock(gate)return Interlocked.Read(ref revision)+long.Parse(db.Run("PRAGMA data_version")[0][0]);}}
+        long DataVersion() { return long.Parse(db.Run("PRAGMA data_version")[0][0]); }
+        public long Revision {get {lock(gate)return Interlocked.Read(ref revision)+DataVersion();}}
+        internal long ExternalRevision { get { lock (gate) return DataVersion(); } }
         void Changed(){Interlocked.Increment(ref revision);}
         const string Columns="p.id,p.path,p.favorite,p.missing,p.stamp,p.size,p.added,p.identity";
         public Library(string home) {

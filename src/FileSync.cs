@@ -14,7 +14,9 @@ namespace FrameShelf {
     internal sealed partial class MainWindow {
         readonly Dictionary<string,FileSystemWatcher> watchers = new Dictionary<string,FileSystemWatcher>(StringComparer.OrdinalIgnoreCase);
         readonly DispatcherTimer monitor = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
-        DateTime nextSweep;
+        DateTime nextSweep, nextReplicaCheck;
+        long seenExternalRevision;
+        Task<long> replicaTask;
         int dirty;
         bool batchActive;
 
@@ -24,9 +26,26 @@ namespace FrameShelf {
             UpdateWatches();
             nextSweep = DateTime.UtcNow.AddSeconds(30);
             monitor.Tick += async (s,e) => {
-                if (closing || batchActive || restoring || scanTask != null) return;
-                if (Interlocked.Exchange(ref dirty,0) == 0 && DateTime.UtcNow < nextSweep) return;
-                nextSweep = DateTime.UtcNow.AddSeconds(30);
+                if (closing || batchActive || restoring || loadingFavorite || scanTask != null || replicaTask != null) return;
+                var now = DateTime.UtcNow;
+                if (Interlocked.Exchange(ref dirty,0) == 0 && now < nextSweep) {
+                    if (now < nextReplicaCheck) return;
+                    nextReplicaCheck = now.AddSeconds(1);
+                    try {
+                        // Other windows can change the index without touching any image.
+                        replicaTask = Task.Run(() => library.ExternalRevision);
+                        var version = await replicaTask;
+                        if (closing || batchActive || restoring || loadingFavorite || scanTask != null) return;
+                        if (version != seenExternalRevision) {
+                            RefreshAfterFiles();
+                            seenExternalRevision = version;
+                        }
+                    } catch (IOException error) {
+                        if (!closing) Find<TextBlock>("Status").Text = "图库同步未完成 · " + error.Message;
+                    } finally { replicaTask = null; }
+                    return;
+                }
+                nextSweep = now.AddSeconds(30);
                 await Scan();
             };
             monitor.Start();
@@ -77,19 +96,27 @@ namespace FrameShelf {
             var old = Current;
             if (old == null) return;
             var indexed = library.List("recent").ToDictionary(p=>p.Id);
-            bool changed = false;
+            bool changed = false, reloadCurrent = false, refreshHeart = false;
             for (int i=0;i<sequence.Count;i++) {
-                var item=sequence[i]; Photo fresh;
-                if (item.Id == null || !indexed.TryGetValue(item.Id,out fresh)) continue;
-                if (item.FilePath == fresh.FilePath && item.Missing == fresh.Missing && item.Stamp == fresh.Stamp && item.Size == fresh.Size) continue;
+                var item = sequence[i];
+                Photo fresh;
+                if (item.Id == null || !indexed.TryGetValue(item.Id, out fresh)) continue;
+                bool pixelsChanged = item.FilePath != fresh.FilePath || item.Missing != fresh.Missing ||
+                    item.Stamp != fresh.Stamp || item.Size != fresh.Size || item.Identity != fresh.Identity;
+                if (!pixelsChanged && item.Favorite == fresh.Favorite) continue;
                 sequence[i] = fresh;
                 changed = true;
+                if (i == position) {
+                    reloadCurrent = pixelsChanged;
+                    refreshHeart = !pixelsChanged;
+                }
             }
             if (changed) {
                 settingFilm = true;
-                film.Items.Refresh(); film.SelectedIndex = position;
-                settingFilm = false;
-                if (Current != old) ShowPhoto(position);
+                try { film.Items.Refresh(); film.SelectedIndex = position; }
+                finally { settingFilm = false; }
+                if (reloadCurrent) ShowPhoto(position);
+                else if (refreshHeart) UpdateHeart();
             }
         }
 
