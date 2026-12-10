@@ -468,13 +468,17 @@ namespace FrameShelf {
             var selected = gallery.SelectedItem as Photo;
             var tiles = Descendant<Tiles>(gallery);
             await WaitFor(() => selected != null && tiles.FirstIndex > 0, "gallery is scrolled before opening settings");
+            await Task.Delay(110);
             int first = tiles.FirstIndex;
+            string selectedId = selected.Id;
             Click((Button)shell.FindName("SettingsButton"));
             await WaitFor(() => host.IsVisible, "settings opens over an already scrolled and filtered gallery");
             Click(Logical<Button>((Grid)host.Content).Single(x => x.Name == "SettingsBack"));
-            await WaitFor(() => !host.IsVisible && search.Text == "样本" &&
-                (gallery.SelectedItem as Photo)?.Id == selected.Id && Descendant<Tiles>(gallery)?.FirstIndex == first,
-                "returning from settings preserves gallery search, selection, and scroll");
+            await WaitFor(() => !host.IsVisible, "the gallery becomes visible after leaving settings");
+            await WaitFor(() => search.Text == "样本" && (gallery.SelectedItem as Photo)?.Id == selectedId,
+                "returning from settings preserves gallery search and selection");
+            await WaitFor(() => Descendant<Tiles>(gallery)?.FirstIndex == first,
+                "returning from settings preserves scrolled gallery position");
             Click((Button)shell.FindName("ClearSearch"));
         }
 

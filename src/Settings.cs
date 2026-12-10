@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -12,6 +14,11 @@ namespace FrameShelf {
         ListBox settingsNav;
         IInputElement settingsReturnFocus;
         Visibility galleryBeforeSettings, viewerBeforeSettings;
+        HashSet<string> gallerySelectionBeforeSettings;
+        string galleryPageBeforeSettings, galleryAnchorBeforeSettings;
+        double? galleryOffsetBeforeSettings;
+        double galleryTileWidthBeforeSettings;
+        int galleryColumnsBeforeSettings, galleryFirstIndexBeforeSettings;
         bool SettingsOpen { get { return settingsNav != null; } }
 
         void OpenSettings() { OpenSettingsAt(0); }
@@ -98,6 +105,14 @@ namespace FrameShelf {
             var libraryPage = Find<Grid>("LibraryPage");
             var viewerPage = Find<Grid>("ViewerPage");
             settingsReturnFocus = Keyboard.FocusedElement;
+            var tiles = Descendant<Tiles>(gallery);
+            galleryOffsetBeforeSettings = tiles?.VerticalOffset;
+            galleryColumnsBeforeSettings = tiles?.ColumnCount ?? 0;
+            galleryFirstIndexBeforeSettings = tiles?.FirstIndex ?? -1;
+            galleryTileWidthBeforeSettings = Tiles.GetTileWidth(gallery);
+            gallerySelectionBeforeSettings = new HashSet<string>(gallery.SelectedItems.OfType<Photo>().Select(photo => photo.Id));
+            galleryAnchorBeforeSettings = CurrentAnchor();
+            galleryPageBeforeSettings = page;
             galleryBeforeSettings = libraryPage.Visibility;
             viewerBeforeSettings = viewerPage.Visibility;
             settingsNav = nav;
@@ -123,11 +138,36 @@ namespace FrameShelf {
             Theme.ApplyFrame(this, position >= 0);
             var prior = settingsReturnFocus as UIElement;
             settingsReturnFocus = null;
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => {
-                if (SettingsOpen || closing) return;
-                if (prior != null && prior.IsVisible && prior.IsEnabled && prior.Focus()) return;
-                if (position >= 0) stage.Focus();
-                else Find<Button>("SettingsButton").Focus();
+            var selected = gallerySelectionBeforeSettings;
+            var previousPage = galleryPageBeforeSettings;
+            var previousAnchor = galleryAnchorBeforeSettings;
+            var previousOffset = galleryOffsetBeforeSettings;
+            var previousTileWidth = galleryTileWidthBeforeSettings;
+            var previousColumns = galleryColumnsBeforeSettings;
+            var previousFirstIndex = galleryFirstIndexBeforeSettings;
+            gallerySelectionBeforeSettings = null;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                if (SettingsOpen || closing || restoring) return;
+                if (position < 0 && page == previousPage && selected != null &&
+                    !selected.SetEquals(gallery.SelectedItems.OfType<Photo>().Select(photo => photo.Id))) {
+                    gallery.SelectedItems.Clear();
+                    foreach (var photo in photos.Where(photo => selected.Contains(photo.Id))) gallery.SelectedItems.Add(photo);
+                }
+                if (prior == null || !prior.IsVisible || !prior.IsEnabled || !prior.Focus()) {
+                    if (position >= 0) stage.Focus();
+                    else Find<Button>("SettingsButton").Focus();
+                }
+                // Focus and an in-flight refresh can request an automatic scroll, so
+                // apply the saved viewport after the gallery has been laid out again.
+                if (position < 0 && page == previousPage && previousOffset.HasValue) {
+                    var tiles = Descendant<Tiles>(gallery);
+                    if (tiles == null) return;
+                    int index = photos.FindIndex(photo => photo.Id == previousAnchor);
+                    if (tiles.ColumnCount == previousColumns && Tiles.GetTileWidth(gallery) == previousTileWidth &&
+                        (index < 0 || index == previousFirstIndex))
+                        tiles.SetVerticalOffset(previousOffset.Value);
+                    else if (index >= 0) tiles.AlignIndex(index);
+                }
             }));
         }
 
