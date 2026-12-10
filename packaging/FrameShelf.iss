@@ -60,7 +60,7 @@ Root: HKCU; Subkey: "Software\Classes\Applications\FrameShelf.exe\shell\open\com
 Root: HKCU; Subkey: "Software\Classes\FrameShelf.Image"; ValueType: string; ValueData: "FrameShelf Image"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\FrameShelf.Image\DefaultIcon"; ValueType: string; ValueData: """{app}\FrameShelf.exe"",0"
 Root: HKCU; Subkey: "Software\Classes\FrameShelf.Image\shell\open\command"; ValueType: string; ValueData: """{app}\FrameShelf.exe"" ""%1"""
-Root: HKCU; Subkey: "Software\FrameShelf\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "FrameShelf"; Flags: uninsdeletekey; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\FrameShelf\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "FrameShelf"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\FrameShelf\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "FrameShelf local image library"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "FrameShelf"; ValueData: "Software\FrameShelf\Capabilities"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\Applications\FrameShelf.exe\SupportedTypes"; ValueName: ".jpg"; ValueType: string
