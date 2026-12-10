@@ -1,15 +1,13 @@
 # 帧集 Windows 安装包
 
-在 Windows 11 x64 上，从项目根目录运行 PowerShell。构建使用 Visual Studio 的 Roslyn 编译器、系统 WPF 程序集、Windows Installer、makecab，以及 MSVC、Windows SDK 和 CMake。
+Windows 11 x64 上需有 Visual Studio Build Tools（MSBuild、MSVC、Windows SDK）、CMake 和 Inno Setup 6.7.4。用 PowerShell 从项目根目录运行：
 
 ```powershell
-.\packaging\build-msi.ps1 -ReleaseVersion 1.1.8
+.\packaging\build-inno.ps1 -ReleaseVersion 1.1.9
 ```
 
-安装包和 `frameshelf-version.txt` 会出现在 `out\release`。版本号使用三段数字。发布修改后的程序时递增版本号。将新版 MSI 放入原发布目录后，最后更新版本清单。安装用户启动帧集时会检查一次，此后每六小时检查。个人使用可以直接保留这个目录。若使用 HTTPS，在同一目录托管这两个文件，并在「图库设置 → 版本与更新」填写清单的完整 HTTPS 地址。
+若 ISCC.exe 不在默认位置或 PATH，传入 `-ISCC`。脚本下载并校验简体中文语言文件。安装包 `FrameShelf-1.1.9-x64-Setup.exe` 和单行版本清单 `frameshelf-version.txt` 输出到 `out\release`。发布时提高版本号，把新版安装包放到同一发布目录后再更新清单。可在「图库设置 → 更新」指定本地目录或 HTTPS 清单；1.1.8 及更旧的程序仍只认识 MSI 安装包，首次换到 Inno Setup 请手动下载。
 
-若下载的是 ZIP，请先解压，再双击 MSI 为当前用户安装。向导可用下拉列表选择本地磁盘并浏览文件夹，也可直接输入完整路径，例如 `D:\Apps\FrameShelf`。默认路径为 `%LOCALAPPDATA%\Programs\FrameShelf`，之后升级会沿用已选路径。安装目录内包含 `FrameShelf.exe`、`docs\QuickStart.txt` 、`samples\Sample.jpg` 和私有 WebP 解码模块（许可证位于 `docs\WebP-Notices.txt`）。开始菜单中搜索 **FrameShelf**。在资源管理器中右键图片，进入「打开方式」选择 FrameShelf。通过 Windows「设置 → 应用 → 安装的应用」卸载。图库、原图和 E 盘备份均独立于程序安装目录。
+新安装可自行选择可写磁盘和路径，默认使用 `%LOCALAPPDATA%\Programs\FrameShelf`，Inno 安装之间升级保留路径。程序文件、`docs`、`samples` 与图库独立存放。在 Windows「设置 → 应用」可卸载。首次从 MSI 切换时，先卸载旧版程序，然后运行 Inno 向导并按需重新选择原目录；图库、收藏和原图不会移除。旧的 `build-msi.ps1` 保留作历史兼容测试，不是新版本发布入口。
 
-安装验证脚本位于 `tests\Installer.ps1`。在没有安装帧集的测试用户下，向它传入两个不同版本的 MSI（`-Baseline` 和 `-Release`），可以验证首次安装、文件关联、开始菜单、升级、降级拦截和卸载。
-
-GitHub Actions 也会在独立的 Windows 运行器上构建两个测试版本，并运行同一脚本。验证通过后，较新的 MSI 和版本清单会作为 `FrameShelf-Installer-x64` 测试产物提供下载，不会自动发布正式版本；测试失败时可查看安装日志。安装测试检查 WebP 的「打开方式」，并启动安装后的程序验证能打开透明 WebP。
+GitHub Actions 用固定的 Inno 编译器和实际旧版 MSI 测试迁移保护、向导自选目录、升级和卸载，产物名为 `FrameShelf-Installer-x64`。测试安装包没有代码签名。

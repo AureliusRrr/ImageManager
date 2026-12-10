@@ -363,7 +363,11 @@ namespace FrameShelf {
             try {source.ReadAsync().GetAwaiter().GetResult();throw new InvalidOperationException("Invalid release accepted.");}
             catch(IOException){}
             var https=new ReleaseSource("https://example.invalid/releases/"+ReleaseSource.IndexName);
-            Assert(https.Package(next)=="https://example.invalid/releases/FrameShelf-"+next+"-x64.msi","HTTPS downloads stay on the configured release origin");
+            Assert(https.Package(new Version(1, 1, 8)) == "https://example.invalid/releases/FrameShelf-1.1.8-x64.msi",
+                "legacy releases keep their MSI path");
+            Assert(https.Package(new Version(1, 1, 9)) == "https://example.invalid/releases/FrameShelf-1.1.9-x64-Setup.exe" &&
+                   https.Package(new Version(1, 1, 10)) == "https://example.invalid/releases/FrameShelf-1.1.10-x64-Setup.exe",
+                "Inno launches stay on the configured release origin");
         }
 
         static IEnumerable<T> Logical<T>(DependencyObject root) where T : DependencyObject {
