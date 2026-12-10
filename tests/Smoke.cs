@@ -19,6 +19,10 @@ namespace FrameShelf {
             string demo = Path.GetFullPath(args[1]);
             Directory.CreateDirectory(output);
             string fixtures = Directory.CreateDirectory(Path.Combine(output, "pictures")).FullName;
+            if (args.Length == 3 && args[2] == "--measure-idle-scan") {
+                MeasureIdleScans(output);
+                return 0;
+            }
             CheckGalleryQuery();
             if(args.Length == 3 && args[2] == "--data-only"){
                 File.Copy(Path.Combine(demo,"study-1.jpg"),Path.Combine(fixtures,"样本-1.jpg"));
@@ -189,6 +193,39 @@ namespace FrameShelf {
             }
             Console.WriteLine("Passed: SQLite, PNG/JPEG" + (checkWebp ? "/WebP" : "") + ", WPF gallery and viewer, albums, external preview and persisted location.");
             return 0;
+        }
+
+        // Optional measurement, not a time threshold that can make CI flaky.
+        static void MeasureIdleScans(string output) {
+            const int count = 10000;
+            byte[] photo = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aY2kAAAAASUVORK5CYII=");
+            string root = Directory.CreateDirectory(Path.Combine(output, "pictures")).FullName;
+            for (int group = 0; group < 20; group++) {
+                string directory = Directory.CreateDirectory(Path.Combine(root, "batch-" + group)).FullName;
+                for (int i = 0; i < count / 20; i++)
+                    File.WriteAllBytes(Path.Combine(directory, "image-" + i + ".png"), photo);
+            }
+            using (var lib = new Library(Path.Combine(output, "benchmark-library")))
+            using (var process = System.Diagnostics.Process.GetCurrentProcess()) {
+                lib.AddRoot(root);
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                Assert(!lib.Scan(System.Threading.CancellationToken.None), "initial benchmark scan completes");
+                Console.WriteLine(FormattableString.Invariant($"idle-scan seed: {count} files, {clock.Elapsed.TotalMilliseconds:F1} ms"));
+                Assert(lib.List("recent").Count == count, "benchmark has its full image count");
+                long revision = lib.Revision;
+                for (int i = 0; i < 6; i++) {
+                    process.Refresh();
+                    var cpu = process.TotalProcessorTime;
+                    clock.Restart();
+                    bool retry = lib.Scan(System.Threading.CancellationToken.None);
+                    clock.Stop();
+                    process.Refresh();
+                    var used = process.TotalProcessorTime - cpu;
+                    Assert(!retry && lib.Revision == revision, "unchanged scan neither writes nor schedules retries");
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"idle-scan baseline {i}: {count} files, wall={clock.Elapsed.TotalMilliseconds:F1} ms, cpu={used.TotalMilliseconds:F1} ms"));
+                }
+            }
         }
 
         static void CheckGalleryQuery() {
