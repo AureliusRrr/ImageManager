@@ -17,6 +17,29 @@ namespace FrameShelf {
         public static bool Dark { get; private set; }
         internal static bool HighContrast { get; private set; }
 
+        static Theme() {
+            EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent,
+                new RoutedEventHandler(StyleEditorMenu));
+        }
+
+        static void StyleEditorMenu(object sender, RoutedEventArgs e) {
+            // WPF creates private subclasses for its text-editing menu and items.
+            // Implicit styles only match exact types. Keep the native commands and IME items.
+            var menu = (ContextMenu)sender;
+            if (e.OriginalSource != menu || !(menu.PlacementTarget is TextBoxBase) ||
+                menu.GetType() == typeof(ContextMenu) || menu.GetType().Assembly != typeof(ContextMenu).Assembly)
+                return;
+
+            if (menu.Style == null && Application.Current.TryFindResource(typeof(ContextMenu)) is Style menuStyle)
+                menu.Style = menuStyle;
+            if (!(Application.Current.TryFindResource(typeof(MenuItem)) is Style itemStyle)) return;
+            foreach (var control in menu.Items) {
+                var item = control as MenuItem;
+                if (item != null && item.Style == null && item.GetType().Assembly == typeof(MenuItem).Assembly)
+                    item.Style = itemStyle;
+            }
+        }
+
         public static Brush Brush(string key) { return (Brush)Application.Current.FindResource(key); }
 
         public static void Apply(bool? dark = null, bool? highContrast = null) {

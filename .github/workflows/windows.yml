@@ -85,15 +85,15 @@ jobs:
           Expand-Archive -LiteralPath $oldZip -DestinationPath $oldSource
           & (Join-Path $oldSource 'packaging\build-msi.ps1') -ReleaseVersion 1.1.8 -ReleaseDirectory $legacy
           $prior = Join-Path $env:RUNNER_TEMP 'frameshelf-prior-inno-source'
-          git archive -o "$prior.zip" e54ffe7b9ef913e82835a9d8190d0d1b0a33ba3c
+          git archive -o "$prior.zip" 5293af5e18484caa6ec61b26821c4802b9c21dcf
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath "$prior.zip" -DestinationPath $prior
-          & (Join-Path $prior 'packaging\build-inno.ps1') -ReleaseVersion 1.1.13 -ReleaseDirectory $upgrade
-          .\packaging\build-inno.ps1 -ReleaseVersion 1.1.14 -ReleaseDirectory $release
+          & (Join-Path $prior 'packaging\build-inno.ps1') -ReleaseVersion 1.1.14 -ReleaseDirectory $upgrade
+          .\packaging\build-inno.ps1 -ReleaseVersion 1.1.15 -ReleaseDirectory $release
       - name: Verify the welcome wizard, custom path, upgrades, and uninstall
         run: |
-          $setup = Join-Path $env:RUNNER_TEMP 'frameshelf-release\FrameShelf-1.1.14-x64-Setup.exe'
-          $previous = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.13-x64-Setup.exe'
+          $setup = Join-Path $env:RUNNER_TEMP 'frameshelf-release\FrameShelf-1.1.15-x64-Setup.exe'
+          $previous = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.14-x64-Setup.exe'
           $legacy = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy\FrameShelf-1.1.8-x64.msi'
           .\tests\InnoInstaller.ps1 -Setup $setup -PreviousInno $previous -LegacyMsi $legacy
       - name: Upload tested x64 installer
@@ -101,7 +101,7 @@ jobs:
         with:
           name: FrameShelf-Installer-x64
           path: |
-            ${{ runner.temp }}/frameshelf-release/FrameShelf-1.1.14-x64-Setup.exe
+            ${{ runner.temp }}/frameshelf-release/FrameShelf-1.1.15-x64-Setup.exe
             ${{ runner.temp }}/frameshelf-release/frameshelf-version.txt
           if-no-files-found: error
       - name: Upload installer failure logs
