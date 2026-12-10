@@ -128,7 +128,29 @@ namespace FrameShelf {
         public static bool Supported(string path){string ext=Path.GetExtension(path).ToLowerInvariant();return ext==".png"||ext==".jpg"||ext==".jpeg"||ext==".webp";}
         [StructLayout(LayoutKind.Sequential)] struct FileInfoNative{public uint attributes; public System.Runtime.InteropServices.ComTypes.FILETIME creation,access,write; public uint volume,highSize,lowSize,links,highId,lowId;}
         [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle file,out FileInfoNative info);
-        static string FileKey(FileStream stream) {FileInfoNative i;if(!GetFileInformationByHandle(stream.SafeFileHandle,out i))return "";return string.Format("{0:X8}-{1:X8}{2:X8}-{3:X8}{4:X8}",i.volume,i.highId,i.lowId,i.creation.dwHighDateTime,i.creation.dwLowDateTime);}
+        static string FileKey(FileInfoNative i) {
+            return string.Format("{0:X8}-{1:X8}{2:X8}-{3:X8}{4:X8}", i.volume, i.highId, i.lowId,
+                i.creation.dwHighDateTime, i.creation.dwLowDateTime);
+        }
+        static string FileKey(FileStream stream) {
+            FileInfoNative i;
+            return GetFileInformationByHandle(stream.SafeFileHandle, out i) ? FileKey(i) : "";
+        }
+
+        static bool MatchesIndexedFile(string path, Photo indexed) {
+            // Path is an exact match. Check identity and metadata from the same open handle;
+            // size and timestamp alone cannot distinguish a same-name replacement.
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                FileInfoNative i;
+                if (!GetFileInformationByHandle(stream.SafeFileHandle, out i)) return false;
+                long size = ((long)i.highSize << 32) | i.lowSize;
+                long writeTime = ((long)i.write.dwHighDateTime << 32) | (uint)i.write.dwLowDateTime;
+                return size == indexed.Size && writeTime == indexed.Stamp - WindowsFileTimeEpoch &&
+                    FileKey(i) == indexed.Identity;
+            }
+        }
+
+        static readonly long WindowsFileTimeEpoch = DateTime.FromFileTimeUtc(0).Ticks;
         public Photo Track(string path) { lock (gate) using (fileLock.Enter()) return TrackFile(path); }
 
         Photo TrackFile(string path, bool inTransaction = false, string expectedIdentity = null) {
@@ -190,15 +212,23 @@ namespace FrameShelf {
                 foreach(var f in files)if(Supported(f))yield return f;
             }
         }
-        public bool Scan(CancellationToken token){
+        public bool Scan(CancellationToken token, bool verifyEveryRow = false){
             lock(gate)using(fileLock.Enter())Recover();
             bool retry=false;
             var previous=List("recent");
+            // The fast path never writes. Anything not proven unchanged goes through the
+            // existing locked reconciliation, which re-reads the current database row.
+            var indexed = verifyEveryRow ? null : previous
+                .Where(p => !p.Missing && p.Size > 0 && !string.IsNullOrEmpty(p.Identity))
+                .ToDictionary(p => p.FilePath, StringComparer.Ordinal);
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var root in Roots())foreach(var path in Files(root)){
                 token.ThrowIfCancellationRequested();if(!seen.Add(path))continue;
-                try{Track(path);}
-                catch(IOException){retry=true;}catch(UnauthorizedAccessException){}
+                try {
+                    Photo snapshot;
+                    if (indexed != null && indexed.TryGetValue(path, out snapshot) && MatchesIndexedFile(path, snapshot)) continue;
+                    Track(path);
+                } catch(IOException){retry=true;}catch(UnauthorizedAccessException){}
             }
             var missingParents=new Dictionary<string,HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach(var p in previous){
