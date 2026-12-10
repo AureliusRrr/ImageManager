@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using Microsoft.Win32;
 
 namespace FrameShelf {
@@ -43,6 +44,22 @@ namespace FrameShelf {
             Set(resources, "ScrollThumb", "#B8BDC7", "#575E6E");
             Set(resources, "ScrollThumbHover", "#848995", "#848995");
 
+            // A near-opaque surface keeps labels legible over bright or busy images.
+            Set(resources, "MenuGlass", "#FAFFFFFF", "#FA25272D");
+            Set(resources, "MenuEdge", "#CBD3DF", "#555B68");
+            Set(resources, "MenuDivider", "#DFE4EB", "#40454F");
+            Set(resources, "MenuInk", "#151821", "#FAFAFC");
+            Set(resources, "MenuMuted", "#586273", "#B8BDC7");
+            Set(resources, "MenuDisabled", "#677184", "#929BAB");
+            Set(resources, "MenuHighlight", "#E6EEFE", "#39465D");
+            Set(resources, "MenuHighlightInk", "#172D55", "#FAFAFC");
+            var menuShadow = new DropShadowEffect {
+                Color = Colors.Black, BlurRadius = 9, ShadowDepth = 2,
+                Direction = 270, Opacity = HighContrast || !SystemParameters.DropShadow ? 0 : Dark ? .38 : .19
+            };
+            menuShadow.Freeze();
+            resources["MenuShadow"] = menuShadow;
+
             Set(resources, "FavoriteBadge", "#A44331");
             Set(resources, "FavoriteBadgeInk", "#FAFAFC");
             resources["ViewerScrollTrackColor"] = Color.FromRgb(27,29,34);
@@ -68,6 +85,11 @@ namespace FrameShelf {
                 UseSystemBrush(resources, SystemColors.ControlBrush, "Hover", "ViewerHover");
                 UseSystemBrush(resources, SystemColors.HighlightBrush, "Accent", "PrimaryHover", "ViewerAccent", "ScrollThumbHover", "FavoriteBadge");
                 UseSystemBrush(resources, SystemColors.HighlightTextBrush, "OnAccent", "FavoriteBadgeInk");
+                UseSystemBrush(resources, SystemColors.MenuBrush, "MenuGlass");
+                UseSystemBrush(resources, SystemColors.MenuTextBrush, "MenuInk", "MenuMuted", "MenuEdge", "MenuDivider");
+                UseSystemBrush(resources, SystemColors.GrayTextBrush, "MenuDisabled");
+                UseSystemBrush(resources, SystemColors.HighlightBrush, "MenuHighlight");
+                UseSystemBrush(resources, SystemColors.HighlightTextBrush, "MenuHighlightInk");
                 resources["ViewerScrollTrackColor"] = SystemColors.WindowColor;
                 resources["ViewerScrollThumbColor"] = SystemColors.WindowTextColor;
             }

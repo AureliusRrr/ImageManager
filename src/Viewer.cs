@@ -70,7 +70,7 @@ namespace FrameShelf {
             return dialog.ShowDialog(this) == true ? dialog.FileName : null;
         }
 
-        bool CanOpenFromGallery { get { return position < 0 && !closing && !batchActive && !restoring; } }
+        bool CanOpenFromGallery { get { return position < 0 && !SettingsOpen && !closing && !batchActive && !restoring; } }
 
         void OpenImage() {
             if (!CanOpenFromGallery) return;
@@ -386,6 +386,7 @@ namespace FrameShelf {
         }
 
         void HandleKeys(object sender, KeyEventArgs e) {
+            if (SettingsOpen) return;
             if (position >= 0) {
                 if (e.Key == Key.Escape) {
                     if (fullscreenViewer) SetViewerFullscreen(false);

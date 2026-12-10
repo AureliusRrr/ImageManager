@@ -384,67 +384,102 @@ namespace FrameShelf {
                 foreach (var descendant in Logical<T>(child)) yield return descendant;
         }
 
-        static async Task CheckSettings(MainWindow owner,Library library,string backupFolder) {
-            var settings=(Button)((Grid)owner.Content).FindName("SettingsButton");
-            var done=new TaskCompletionSource<bool>();
-            var timer=new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
-            timer.Tick += async (s,e) => {
-                var dialog=owner.OwnedWindows.Cast<Window>().SingleOrDefault(window=>window.Title=="图库设置" && window.IsVisible);
-                if(dialog==null)return;
-                timer.Stop();
-                try {
-                    var layout=(Grid)dialog.Content;
-                    var nav=Logical<ListBox>(layout).Single(x => x.Name == "SettingsNav");
-                    var body=Logical<ContentControl>(layout).Single(x => x.Name == "SettingsBody");
-                    Assert(nav.Items.Count==5 && nav.SelectedIndex==0 && Grid.GetColumn(nav)==0, "settings opens on Appearance with five categories");
-                    var theme=Logical<ComboBox>(body).Single(x => x.Name == "AppearanceTheme");
-                    var density=Logical<ComboBox>(body).Single(x => x.Name == "AppearanceDensity");
-                    var film=Logical<CheckBox>(body).Single(x => x.Name == "AppearanceFilm");
-                    theme.SelectedIndex=2;
-                    Assert(Theme.Dark && library.Pref("appearanceTheme")=="dark","dark theme applies immediately and is saved");
-                    await Capture(dialog, "settings-dark");
-                    theme.SelectedIndex=1;
-                    density.SelectedIndex=2;
-                    ((IToggleProvider)new CheckBoxAutomationPeer(film).GetPattern(PatternInterface.Toggle)).Toggle();
-                    await WaitFor(() => library.Pref("viewerFilm")=="0", "filmstrip preference applies and is saved");
-                    Assert(!Theme.Dark && library.Pref("appearanceTheme")=="light" && library.Pref("galleryDensity")=="2",
-                        "light theme and gallery density persist from Appearance");
-                    Assert(((ListBox)((Grid)owner.Content).FindName("Film")).Visibility == Visibility.Collapsed,
-                        "filmstrip preference takes effect immediately");
-                    Assert(((SolidColorBrush)layout.Background).Color == Color.FromRgb(250,250,252),
-                        "the settings canvas shares the gallery background");
-                    await Capture(dialog, "settings-light");
-                    nav.SelectedIndex=1;
-                    Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"添加目录")), "Library category exposes source folders");
-                    nav.SelectedIndex=2;
-                    var buttons=Logical<Button>(body).Select(b=>b.Content as string).ToList();
-                    Assert(buttons.Contains("立即备份") && buttons.Contains("从备份恢复…") && buttons.Contains("更改位置…"),"backup category exposes backup and restore controls");
-                    Assert(Logical<TextBlock>(body).Any(t=>t.Text==Path.Combine(backupFolder,"library.sqlite")),"settings shows configured backup path");
-                    nav.SelectedIndex=4;
-                    var text = Logical<TextBlock>(body).Single(t => t.Text.StartsWith("当前版本 "));
-                    string sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
-                    Assert(text.Text.Contains(ReleaseSource.Current.ToString()) && text.Text.Contains("Windows x64"),
-                        "About shows the local executable version and architecture without checking for updates");
-                    if (sha != null && System.Text.RegularExpressions.Regex.IsMatch(sha, "^[a-fA-F0-9]{40}$"))
-                        Assert((string)text.ToolTip == sha.ToLowerInvariant() && text.Text.Contains(sha.Substring(0,8).ToLowerInvariant()),
-                            "About identifies the exact CI build");
-                    Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"复制版本信息")), "About offers version copying");
-                    Click(Logical<Button>(body).Single(b=>Equals(b.Content,"版本与更新…")));
-                    await WaitFor(() => nav.SelectedIndex==3, "About opens Updates in the same window");
-                    Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"保存并检查")), "Updates exposes the source and check controls");
-                    nav.SelectedIndex=0;
-                    Assert(theme.SelectedIndex==1 && density.SelectedIndex==2 && film.IsChecked==false,"category navigation retains appearance choices");
-                    theme.SelectedIndex=0;
-                    done.SetResult(true);
-                } catch(Exception error) { done.SetException(error); }
-                finally { dialog.Close(); }
-            };
-            timer.Start();
+        static async Task CheckSettings(MainWindow owner, Library library, string backupFolder) {
+            var shell = (Grid)owner.Content;
+            var settings = (Button)shell.FindName("SettingsButton");
+            var host = (ContentControl)shell.FindName("SettingsHost");
+            var galleryPage = (Grid)shell.FindName("LibraryPage");
+            var handle = new System.Windows.Interop.WindowInteropHelper(owner).Handle;
             Click(settings);
+            await WaitFor(() => host.IsVisible && host.Content is Grid, "Settings replaces the gallery in the main window");
+            var layout = (Grid)host.Content;
+            Assert(layout.Name == "SettingsLayout" && !galleryPage.IsVisible &&
+                new System.Windows.Interop.WindowInteropHelper(owner).Handle == handle &&
+                !owner.OwnedWindows.OfType<Window>().Any(x => x.IsVisible), "Settings uses the original native window, not a dialog");
+            var nav=Logical<ListBox>(layout).Single(x => x.Name == "SettingsNav");
+            var body=Logical<ContentControl>(layout).Single(x => x.Name == "SettingsBody");
+            Assert(nav.Items.Count==5 && nav.SelectedIndex==0, "settings opens on Appearance with five categories");
+            var theme=Logical<ComboBox>(body).Single(x => x.Name == "AppearanceTheme");
+            var density=Logical<ComboBox>(body).Single(x => x.Name == "AppearanceDensity");
+            var film=Logical<CheckBox>(body).Single(x => x.Name == "AppearanceFilm");
+            theme.SelectedIndex=2;
+            Assert(Theme.Dark && library.Pref("appearanceTheme")=="dark","dark theme applies immediately and is saved");
+            await Capture(owner, "settings-dark");
+            theme.SelectedIndex=1;
+            density.SelectedIndex=2;
+            ((IToggleProvider)new CheckBoxAutomationPeer(film).GetPattern(PatternInterface.Toggle)).Toggle();
+            await WaitFor(() => library.Pref("viewerFilm")=="0", "filmstrip preference applies and is saved");
+            Assert(!Theme.Dark && library.Pref("appearanceTheme")=="light" && library.Pref("galleryDensity")=="2",
+                "light theme and gallery density persist from Appearance");
+            Assert(((ListBox)((Grid)owner.Content).FindName("Film")).Visibility == Visibility.Collapsed,
+                "filmstrip preference takes effect immediately");
+            Assert(((SolidColorBrush)layout.Background).Color == Color.FromRgb(250,250,252),
+                "the settings canvas shares the gallery background");
+            await Capture(owner, "settings-light");
+            nav.SelectedIndex=1;
+            Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"添加目录")), "Library category exposes source folders");
+            nav.SelectedIndex=2;
+            var buttons=Logical<Button>(body).Select(b=>b.Content as string).ToList();
+            Assert(buttons.Contains("立即备份") && buttons.Contains("从备份恢复…") && buttons.Contains("更改位置…"),"backup category exposes backup and restore controls");
+            Assert(Logical<TextBlock>(body).Any(t=>t.Text==Path.Combine(backupFolder,"library.sqlite")),"settings shows configured backup path");
+            nav.SelectedIndex=4;
+            var text = Logical<TextBlock>(body).Single(t => t.Text.StartsWith("当前版本 "));
+            string sha = Environment.GetEnvironmentVariable("GITHUB_SHA");
+            Assert(text.Text.Contains(ReleaseSource.Current.ToString()) && text.Text.Contains("Windows x64"),
+                "About shows the local executable version and architecture without checking for updates");
+            if (sha != null && System.Text.RegularExpressions.Regex.IsMatch(sha, "^[a-fA-F0-9]{40}$"))
+                Assert((string)text.ToolTip == sha.ToLowerInvariant() && text.Text.Contains(sha.Substring(0,8).ToLowerInvariant()),
+                    "About identifies the exact CI build");
+            Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"复制版本信息")), "About offers version copying");
+            Click(Logical<Button>(body).Single(b=>Equals(b.Content,"版本与更新…")));
+            await WaitFor(() => nav.SelectedIndex==3, "About opens Updates in the same window");
+            Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"保存并检查")), "Updates exposes the source and check controls");
+            nav.SelectedIndex=0;
+            Assert(theme.SelectedIndex==1 && density.SelectedIndex==2 && film.IsChecked==false,"category navigation retains appearance choices");
+            theme.SelectedIndex=0;
+            double wide = owner.Width;
             try {
-                if(await Task.WhenAny(done.Task,Task.Delay(15000))!=done.Task)throw new InvalidOperationException("Settings dialog did not complete.");
-                await done.Task;
-            } finally { timer.Stop(); }
+                owner.Width = owner.MinWidth;
+                owner.UpdateLayout();
+                var navBounds = nav.TransformToAncestor(layout).TransformBounds(new Rect(nav.RenderSize));
+                var bodyBounds = body.TransformToAncestor(layout).TransformBounds(new Rect(body.RenderSize));
+                Assert(navBounds.Right <= bodyBounds.Left && bodyBounds.Right <= layout.ActualWidth && bodyBounds.Width >= 325,
+                    "minimum width keeps the settings navigation and controls side by side");
+            } finally { owner.Width = wide; owner.UpdateLayout(); }
+            var back = Logical<Button>(layout).Single(x => x.Name == "SettingsBack");
+            Click(back);
+            await WaitFor(() => !host.IsVisible && galleryPage.IsVisible, "Back returns to the same gallery");
+            Click((Button)shell.FindName("UpdateNotice"));
+            await WaitFor(() => host.IsVisible && Logical<ListBox>((Grid)host.Content).Any(x => x.Name == "SettingsNav" && x.SelectedIndex == 3),
+                "the gallery update notice opens the embedded Updates category");
+            var updateNav = Logical<ListBox>((Grid)host.Content).Single(x => x.Name == "SettingsNav");
+            updateNav.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(updateNav),
+                Environment.TickCount, Key.Escape) { RoutedEvent = Keyboard.KeyDownEvent });
+            await WaitFor(() => !host.IsVisible && galleryPage.IsVisible, "Escape returns from the embedded settings page");
+        }
+
+        static async Task CheckSettingsReturn(Grid shell, ListBox gallery) {
+            var search = (TextBox)shell.FindName("SearchBox");
+            var host = (ContentControl)shell.FindName("SettingsHost");
+            search.Text = "样本";
+            await WaitFor(() => gallery.Items.Count > 20 && gallery.Items.OfType<Photo>().All(p => p.Name.Contains("样本")),
+                "gallery has a multi-row search result");
+            Press(gallery, Key.End);
+            var selected = gallery.SelectedItem as Photo;
+            var tiles = Descendant<Tiles>(gallery);
+            await WaitFor(() => selected != null && tiles.FirstIndex > 0, "gallery is scrolled before opening settings");
+            await Task.Delay(110);
+            int first = tiles.FirstIndex;
+            string selectedId = selected.Id;
+            Click((Button)shell.FindName("SettingsButton"));
+            await WaitFor(() => host.IsVisible, "settings opens over an already scrolled and filtered gallery");
+            Click(Logical<Button>((Grid)host.Content).Single(x => x.Name == "SettingsBack"));
+            await WaitFor(() => !host.IsVisible, "the gallery becomes visible after leaving settings");
+            await WaitFor(() => search.Text == "样本" && (gallery.SelectedItem as Photo)?.Id == selectedId,
+                "returning from settings preserves gallery search and selection");
+            await WaitFor(() => Descendant<Tiles>(gallery)?.FirstIndex == first,
+                "returning from settings preserves scrolled gallery position");
+            Click((Button)shell.FindName("ClearSearch"));
         }
 
         static void CheckBackup(string output,string fixtureRoot){
@@ -663,6 +698,10 @@ namespace FrameShelf {
             await WaitFor(() => Descendant<Thumb>(gallery)?.Source != null, "thumbnail loads");
             await CheckAppearance(w, gallery);
             await CheckGalleryKeys(w, gallery);
+            await CheckContextMenu(shell, gallery);
+            int unfiltered = gallery.Items.Count;
+            await CheckSettingsReturn(shell, gallery);
+            await WaitFor(() => gallery.Items.Count == unfiltered, "gallery clears the return-test filter");
             int total = gallery.Items.Count;
             var search = (TextBox)shell.FindName("SearchBox");
             search.Text = "pictures SAMPLE.PNG";
@@ -791,6 +830,52 @@ namespace FrameShelf {
             await WaitFor(() => !full.IsVisible, "small image returns to the gallery");
         }
 
+        static async Task CheckContextMenu(Grid shell, ListBox gallery) {
+            if (gallery.SelectedItem == null) gallery.SelectedIndex = 0;
+            var actionButton = (Button)shell.FindName("BatchMenu");
+            ContextMenu menu = null;
+            try {
+                Theme.Apply(false, false);
+                Click(actionButton);
+                await WaitFor(() => {
+                    menu = PresentationSource.CurrentSources.OfType<PresentationSource>()
+                        .Where(source => source.RootVisual != null)
+                        .Select(source => source.RootVisual as ContextMenu ?? Descendant<ContextMenu>(source.RootVisual))
+                        .FirstOrDefault(candidate => candidate != null && candidate.IsOpen && candidate.PlacementTarget == actionButton);
+                    return menu != null;
+                }, "the real gallery action menu opens");
+                menu.ApplyTemplate();
+                var surface = menu.Template.FindName("MenuSurface", menu) as Border;
+                Assert(surface != null && surface.CornerRadius.TopLeft >= 8 && Equals(surface.Background, Theme.Brush("MenuGlass")),
+                    "gallery menu uses the rounded themed surface");
+                await CaptureSurface(menu, "menu-light");
+                var light = ((SolidColorBrush)surface.Background).Color;
+                Theme.Apply(true, false);
+                await WaitFor(() => Equals(surface.Background, Theme.Brush("MenuGlass")) &&
+                    ((SolidColorBrush)surface.Background).Color != light &&
+                    menu.Items.OfType<MenuItem>().Any(x => Equals(x.Foreground, Theme.Brush("MenuInk"))), "already-open menu follows dark colors and readable text");
+                await CaptureSurface(menu, "menu-dark");
+                var move = menu.Items.OfType<MenuItem>().First(x => x.HasItems);
+                move.ApplyTemplate();
+                move.IsSubmenuOpen = true;
+                var popup = move.Template.FindName("PART_Popup", move) as System.Windows.Controls.Primitives.Popup;
+                await WaitFor(() => popup?.IsOpen == true && popup.Child.IsVisible, "nested gallery action opens as a separate popup");
+                var flyout = Logical<Border>(popup.Child).FirstOrDefault(b => b.Name == "SubmenuSurface") ??
+                    (popup.Child as Border);
+                Assert(flyout != null && flyout.CornerRadius.TopLeft >= 8 && Equals(flyout.Background, Theme.Brush("MenuGlass")),
+                    "nested menu uses the same rounded dark surface");
+                await CaptureSurface(flyout, "submenu-dark");
+                move.IsSubmenuOpen = false;
+                Theme.Apply(false, true);
+                await WaitFor(() => ((SolidColorBrush)surface.Background).Color == SystemColors.MenuColor &&
+                    menu.Items.OfType<MenuItem>().Any(x => ((SolidColorBrush)x.Foreground).Color == SystemColors.MenuTextColor),
+                    "menu adopts Windows high-contrast colors instead of translucent theme colors");
+            } finally {
+                if (menu != null) menu.IsOpen = false;
+                Theme.Apply();
+            }
+        }
+
         static double DrawnDeviceWidth(Image image, FrameworkElement stage) {
             var drawing = VisualTreeHelper.GetContentBounds(image);
             return drawing.IsEmpty ? 0 : image.TransformToAncestor(stage).TransformBounds(drawing).Width * VisualTreeHelper.GetDpi(stage).DpiScaleX;
@@ -901,15 +986,19 @@ namespace FrameShelf {
             }
         }
 
-        static async Task Capture(Window window, string name) {
+        static Task Capture(Window window, string name) {
+            window.UpdateLayout();
+            return CaptureSurface((FrameworkElement)window.Content, name);
+        }
+
+        static async Task CaptureSurface(FrameworkElement target, string name) {
             string folder = Environment.GetEnvironmentVariable("FRAMESHELF_PREVIEW_DIR");
             if (string.IsNullOrEmpty(folder)) return;
-            var shell = (Grid)window.Content;
-            window.UpdateLayout();
+            target.UpdateLayout();
             await Task.Delay(280);
-            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(shell.ActualWidth), (int)Math.Ceiling(shell.ActualHeight),
+            var bitmap = new RenderTargetBitmap((int)Math.Ceiling(target.ActualWidth), (int)Math.Ceiling(target.ActualHeight),
                 96, 96, PixelFormats.Pbgra32);
-            bitmap.Render(shell);
+            bitmap.Render(target);
             var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
             encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using (var file = File.Create(Path.Combine(Directory.CreateDirectory(folder).FullName, name + ".jpg"))) encoder.Save(file);

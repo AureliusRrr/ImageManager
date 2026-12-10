@@ -261,6 +261,8 @@
       <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal"/></ItemsPanelTemplate></ListBox.ItemsPanel>
     </ListBox>
   </Grid>
+  <ContentControl x:Name="SettingsHost" Visibility="Collapsed" Panel.ZIndex="20"
+                  HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
   <Border x:Name="ImageDropHint" Visibility="Collapsed" IsHitTestVisible="False" Panel.ZIndex="10"
           Margin="10" BorderThickness="2" BorderBrush="{DynamicResource Accent}" CornerRadius="14">
     <Border HorizontalAlignment="Center" VerticalAlignment="Center" Padding="28,20" CornerRadius="14"

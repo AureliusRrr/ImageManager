@@ -245,7 +245,9 @@ namespace FrameShelf {
             exitBackup?.GetAwaiter().GetResult();
         }
 
-        async void AddDirectory() {
+        async void AddDirectory() { await AddDirectoryCore(true); }
+
+        async Task AddDirectoryCore(bool goToRecent) {
             if (scanTask != null) { Find<TextBlock>("Status").Text = "当前扫描结束后可以添加目录。"; return; }
             using (var dialog = new Forms.FolderBrowserDialog {
                 Description = "选择包含图片的目录。帧集会读取其中的图片和子目录。", ShowNewFolderButton = false
@@ -253,7 +255,7 @@ namespace FrameShelf {
                 if (dialog.ShowDialog(new NativeOwner(this)) != Forms.DialogResult.OK) return;
                 ReportErrors(() => library.AddRoot(dialog.SelectedPath));
             }
-            Navigate(Recent);
+            if (goToRecent) Navigate(Recent);
             UpdateWatches();
             await Scan();
         }
