@@ -28,6 +28,7 @@ namespace FrameShelf {
                 File.Copy(Path.Combine(demo,"study-1.jpg"),Path.Combine(fixtures,"样本-1.jpg"));
                 CheckUpgradeAndRecovery(output,fixtures);
                 CheckPathReuse(output,fixtures);
+                CheckSameMetadataReplacement(output, fixtures);
                 CheckBackup(output,fixtures);
                 CheckReleaseSource(output);
                 return 0;
@@ -78,6 +79,7 @@ namespace FrameShelf {
 
             CheckUpgradeAndRecovery(output,fixtures);
             CheckPathReuse(output,fixtures);
+            CheckSameMetadataReplacement(output, fixtures);
             CheckBackup(output,fixtures);
             CheckReleaseSource(output);
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -213,17 +215,18 @@ namespace FrameShelf {
                 Console.WriteLine(FormattableString.Invariant($"idle-scan seed: {count} files, {clock.Elapsed.TotalMilliseconds:F1} ms"));
                 Assert(lib.List("recent").Count == count, "benchmark has its full image count");
                 long revision = lib.Revision;
-                for (int i = 0; i < 6; i++) {
+                for (int i = 0; i < 10; i++) {
+                    bool baseline = i % 2 == 0;
                     process.Refresh();
                     var cpu = process.TotalProcessorTime;
                     clock.Restart();
-                    bool retry = lib.Scan(System.Threading.CancellationToken.None);
+                    bool retry = lib.Scan(System.Threading.CancellationToken.None, verifyEveryRow: baseline);
                     clock.Stop();
                     process.Refresh();
                     var used = process.TotalProcessorTime - cpu;
                     Assert(!retry && lib.Revision == revision, "unchanged scan neither writes nor schedules retries");
                     Console.WriteLine(FormattableString.Invariant(
-                        $"idle-scan baseline {i}: {count} files, wall={clock.Elapsed.TotalMilliseconds:F1} ms, cpu={used.TotalMilliseconds:F1} ms"));
+                        $"idle-scan {(baseline ? "baseline" : "candidate")} {i / 2}: {count} files, wall={clock.Elapsed.TotalMilliseconds:F1} ms, cpu={used.TotalMilliseconds:F1} ms"));
                 }
             }
         }
@@ -554,6 +557,33 @@ namespace FrameShelf {
                 lib.Move(recovered, path);
                 Assert(lib.ByPath(path).Id == original.Id && lib.ById(replacement.Id).Missing && lib.List(album).Single().Favorite,
                     "a managed move can reuse a path held only by a missing record");
+            }
+        }
+
+        static void CheckSameMetadataReplacement(string output, string fixtureRoot) {
+            string directory = Directory.CreateDirectory(Path.Combine(output, "same-metadata")).FullName;
+            string path = Path.Combine(directory, "image.jpg");
+            string renamed = Path.Combine(directory, "moved.jpg");
+            string home = Path.Combine(output, "same-metadata-library");
+            File.Copy(Path.Combine(fixtureRoot, "样本-1.jpg"), path);
+            using (var lib = new Library(home))
+            using (var peer = new Library(home)) {
+                lib.AddRoot(directory);
+                lib.Scan(System.Threading.CancellationToken.None);
+                var original = lib.ByPath(path);
+                var album = lib.AddAlbum("同名替换");
+                lib.Group(album, new[] { original.Id }, true);
+                File.Move(path, renamed);
+                File.Copy(renamed, path);
+                File.SetLastWriteTimeUtc(path, new DateTime(original.Stamp, DateTimeKind.Utc));
+                Assert(new FileInfo(path).Length == original.Size && File.GetLastWriteTimeUtc(path).Ticks == original.Stamp,
+                    "replacement has exactly the same size and timestamp");
+                lib.Scan(System.Threading.CancellationToken.None);
+                var replacement = peer.ByPath(path);
+                var moved = peer.List(album).Single();
+                Assert(replacement != null && replacement.Id != original.Id && !replacement.Favorite &&
+                    moved.Id == original.Id && moved.FilePath == renamed && moved.Favorite && moved.Added == original.Added,
+                    "identity check reconciles a same-metadata replacement without transferring favorites");
             }
         }
 

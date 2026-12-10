@@ -5,6 +5,11 @@ on:
     branches: [main, 'codex/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      measure_scan:
+        description: Measure unchanged scans of 10,000 synthetic images
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,7 +32,7 @@ jobs:
           & $smoke $fixtures (Join-Path $PWD 'prototype\art')
           exit $LASTEXITCODE
       - name: Measure repeat scanning of unchanged pictures
-        if: github.head_ref == 'codex/frameshelf-scan-metrics' || github.ref == 'refs/heads/codex/frameshelf-scan-metrics'
+        if: inputs.measure_scan || github.head_ref == 'codex/frameshelf-scan-metrics' || github.ref == 'refs/heads/codex/frameshelf-scan-metrics'
         run: |
           $smoke = Join-Path $PWD 'out\smoke\FrameShelf.exe'
           $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
@@ -63,22 +68,22 @@ jobs:
           $upgrade = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade'
           $oldSource = Join-Path $env:RUNNER_TEMP 'frameshelf-baseline-source'
           $oldZip = "$oldSource.zip"
-          git archive -o $oldZip b4e60f5de679ed59c83da02c2b92ee6319bac6b3
+          git archive -o $oldZip 0316dd717a04a33fc4e41522bf3a3fe71cc8dcc2
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath $oldZip -DestinationPath $oldSource
-          & (Join-Path $oldSource 'packaging\build-msi.ps1') -ReleaseVersion 1.1.6 -ReleaseDirectory $baseline
-          .\packaging\build-msi.ps1 -ReleaseVersion 1.1.7 -ReleaseDirectory $upgrade
+          & (Join-Path $oldSource 'packaging\build-msi.ps1') -ReleaseVersion 1.1.7 -ReleaseDirectory $baseline
+          .\packaging\build-msi.ps1 -ReleaseVersion 1.1.8 -ReleaseDirectory $upgrade
       - name: Verify install, upgrade and uninstall
         run: |
-          $baseline = Join-Path $env:RUNNER_TEMP 'frameshelf-baseline\FrameShelf-1.1.6-x64.msi'
-          $upgrade = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.7-x64.msi'
+          $baseline = Join-Path $env:RUNNER_TEMP 'frameshelf-baseline\FrameShelf-1.1.7-x64.msi'
+          $upgrade = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.8-x64.msi'
           .\tests\Installer.ps1 -Baseline $baseline -Release $upgrade
       - name: Upload tested x64 installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FrameShelf-Installer-x64
           path: |
-            ${{ runner.temp }}/frameshelf-upgrade/FrameShelf-1.1.7-x64.msi
+            ${{ runner.temp }}/frameshelf-upgrade/FrameShelf-1.1.8-x64.msi
             ${{ runner.temp }}/frameshelf-upgrade/frameshelf-version.txt
           if-no-files-found: error
       - name: Upload installer failure logs
