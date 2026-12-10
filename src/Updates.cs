@@ -13,6 +13,7 @@ using Microsoft.Win32;
 namespace FrameShelf {
     internal sealed class ReleaseSource {
         internal const string IndexName = "frameshelf-version.txt";
+        static readonly Version FirstInnoRelease = new Version(1, 1, 9);
         internal static Version Current {
             get { var v=Assembly.GetExecutingAssembly().GetName().Version; return new Version(v.Major,v.Minor,v.Build); }
         }
@@ -64,7 +65,7 @@ namespace FrameShelf {
             return Encoding.UTF8.GetString(bytes,0,count).Trim().TrimStart('\uFEFF');
         }
         internal string Package(Version version){
-            string file="FrameShelf-"+version+"-x64.msi";
+            string file="FrameShelf-"+version+(version>=FirstInnoRelease?"-x64-Setup.exe":"-x64.msi");
             return remote==null?Path.Combine(directory,file):new Uri(remote,file).AbsoluteUri;
         }
         internal void ShowPackage(Version version){
@@ -82,7 +83,8 @@ namespace FrameShelf {
         ReleaseSource availableSource;
         string updateMessage;
         string DefaultUpdateSource(){
-            string original=Registry.GetValue(@"HKEY_CURRENT_USER\Software\FrameShelf\Install","PackagePath",null) as string;
+            string original=Registry.GetValue(@"HKEY_CURRENT_USER\Software\FrameShelf\Inno","PackagePath",null) as string
+                ?? Registry.GetValue(@"HKEY_CURRENT_USER\Software\FrameShelf\Install","PackagePath",null) as string;
             return string.IsNullOrEmpty(original)?AppDomain.CurrentDomain.BaseDirectory:Path.GetDirectoryName(original);
         }
         string UpdateSource(){return library.Pref("releaseSource",DefaultUpdateSource());}

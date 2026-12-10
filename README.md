@@ -17,7 +17,7 @@
 
 ## Windows 安装
 
-在 GitHub Actions 已通过的运行中，下载并解压 `FrameShelf-Installer-x64`，双击其中的 MSI。可在安装向导指定有写权限的本地磁盘和目录。安装目录下有快速开始文档和示例图片，图库仍独立存放。
+在 GitHub Actions 已通过的运行中，下载并解压 `FrameShelf-Installer-x64`，运行其中的 `FrameShelf-…-x64-Setup.exe`。Inno Setup 向导可选有写权限的本地磁盘和目录。安装目录下有快速开始文档和示例图片，图库仍独立存放。已安装旧版 MSI 时，请先从 Windows「设置 → 应用」卸载旧版程序，再运行新向导；这不会删除图库、收藏或原图。
 
 ## 构建和验证
 
@@ -36,6 +36,6 @@ $fixtures = Join-Path $env:TEMP ([Guid]::NewGuid().ToString('N'))
 & $smoke $fixtures (Join-Path $PWD 'prototype\art')
 ```
 
-构建会下载并校验固定版本的 libwebp 源码。只依赖系统解码器的开发构建可传入 `-SystemWebpOnly`，但不能保证支持 WebP。安装包的构建步骤见 [MSI 打包说明](packaging/README.md)。
+构建会下载并校验固定版本的 libwebp 源码。只依赖系统解码器的开发构建可传入 `-SystemWebpOnly`，但不能保证支持 WebP。安装包的构建步骤见 [安装包打包说明](packaging/README.md)。
 
 可额外运行冒烟程序并追加 `--measure-idle-scan`（使用新的临时目录），比较一万张合成图片的重复扫描耗时与 CPU 时间。GitHub Actions 手动运行也可勾选该基准。

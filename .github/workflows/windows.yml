@@ -62,29 +62,43 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Build installer test versions
+      - name: Install the pinned Inno Setup compiler
         run: |
-          $baseline = Join-Path $env:RUNNER_TEMP 'frameshelf-baseline'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          $compilerDir = Join-Path $env:RUNNER_TEMP 'frameshelf-iscc'
+          Invoke-WebRequest -UseBasicParsing -TimeoutSec 60 -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $installer
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw 'Inno compiler checksum mismatch.' }
+          $p = Start-Process -FilePath $installer -ArgumentList ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /DIR="' + $compilerDir + '"') -PassThru -Wait
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          $iscc = Join-Path $compilerDir 'ISCC.exe'
+          if (!(Test-Path -LiteralPath $iscc)) { throw 'The Inno compiler was not installed.' }
+          "INNO_ISCC=$iscc" >> $env:GITHUB_ENV
+      - name: Build Inno Setup and migration test packages
+        run: |
+          $legacy = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy'
+          $release = Join-Path $env:RUNNER_TEMP 'frameshelf-release'
           $upgrade = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade'
-          $oldSource = Join-Path $env:RUNNER_TEMP 'frameshelf-baseline-source'
+          $oldSource = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy-source'
           $oldZip = "$oldSource.zip"
-          git archive -o $oldZip 0316dd717a04a33fc4e41522bf3a3fe71cc8dcc2
+          git archive -o $oldZip e9253f39a3dba60ea22a5bf70e98e6afbd1add14
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath $oldZip -DestinationPath $oldSource
-          & (Join-Path $oldSource 'packaging\build-msi.ps1') -ReleaseVersion 1.1.7 -ReleaseDirectory $baseline
-          .\packaging\build-msi.ps1 -ReleaseVersion 1.1.8 -ReleaseDirectory $upgrade
-      - name: Verify install, upgrade and uninstall
+          & (Join-Path $oldSource 'packaging\build-msi.ps1') -ReleaseVersion 1.1.8 -ReleaseDirectory $legacy
+          .\packaging\build-inno.ps1 -ReleaseVersion 1.1.9 -ReleaseDirectory $release
+          .\packaging\build-inno.ps1 -ReleaseVersion 1.1.10 -ReleaseDirectory $upgrade
+      - name: Verify the welcome wizard, custom path, upgrades, and uninstall
         run: |
-          $baseline = Join-Path $env:RUNNER_TEMP 'frameshelf-baseline\FrameShelf-1.1.7-x64.msi'
-          $upgrade = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.8-x64.msi'
-          .\tests\Installer.ps1 -Baseline $baseline -Release $upgrade
+          $setup = Join-Path $env:RUNNER_TEMP 'frameshelf-release\FrameShelf-1.1.9-x64-Setup.exe'
+          $upgrade = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.10-x64-Setup.exe'
+          $legacy = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy\FrameShelf-1.1.8-x64.msi'
+          .\tests\InnoInstaller.ps1 -Setup $setup -Upgrade $upgrade -LegacyMsi $legacy
       - name: Upload tested x64 installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FrameShelf-Installer-x64
           path: |
-            ${{ runner.temp }}/frameshelf-upgrade/FrameShelf-1.1.8-x64.msi
-            ${{ runner.temp }}/frameshelf-upgrade/frameshelf-version.txt
+            ${{ runner.temp }}/frameshelf-release/FrameShelf-1.1.9-x64-Setup.exe
+            ${{ runner.temp }}/frameshelf-release/frameshelf-version.txt
           if-no-files-found: error
       - name: Upload installer failure logs
         if: failure()
