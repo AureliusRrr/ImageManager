@@ -728,6 +728,7 @@ namespace FrameShelf {
             await CheckAppearance(w, gallery);
             await CheckGalleryKeys(w, gallery);
             await CheckContextMenu(shell, gallery);
+            await CheckTextEditorMenu((TextBox)shell.FindName("SearchBox"));
             int unfiltered = gallery.Items.Count;
             await CheckSettingsReturn(shell, gallery);
             await WaitFor(() => gallery.Items.Count == unfiltered, "gallery clears the return-test filter");
@@ -899,6 +900,47 @@ namespace FrameShelf {
                 await WaitFor(() => ((SolidColorBrush)surface.Background).Color == SystemColors.MenuColor &&
                     menu.Items.OfType<MenuItem>().Any(x => ((SolidColorBrush)x.Foreground).Color == SystemColors.MenuTextColor),
                     "menu adopts Windows high-contrast colors instead of translucent theme colors");
+            } finally {
+                if (menu != null) menu.IsOpen = false;
+                Theme.Apply();
+            }
+        }
+
+        static async Task CheckTextEditorMenu(TextBox search) {
+            ContextMenu menu = null;
+            try {
+                Theme.Apply(true, false);
+                Keyboard.Focus(search);
+                Assert(Keyboard.FocusedElement == search, "the search field has keyboard focus");
+                InputManager.Current.ProcessInput(new KeyEventArgs(Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(search), Environment.TickCount, Key.Apps) {
+                    RoutedEvent = Keyboard.KeyUpEvent, Source = search
+                });
+                await WaitFor(() => {
+                    menu = PresentationSource.CurrentSources.OfType<PresentationSource>()
+                        .Where(source => source.RootVisual != null)
+                        .Select(source => source.RootVisual as ContextMenu ?? Descendant<ContextMenu>(source.RootVisual))
+                        .FirstOrDefault(candidate => candidate != null && candidate.IsOpen && candidate.PlacementTarget == search);
+                    return menu != null;
+                }, "the search field opens its native editing menu from the menu key");
+                menu.ApplyTemplate();
+                Assert(menu.GetType().Assembly == typeof(TextBox).Assembly && menu.GetType() != typeof(ContextMenu) &&
+                    menu.Items.OfType<MenuItem>().Any(item => item.Command == ApplicationCommands.Copy),
+                    "the editing popup retains the WPF text menu and its native commands");
+                var surface = menu.Template.FindName("MenuSurface", menu) as Border;
+                Assert(surface != null && surface.CornerRadius.TopLeft >= 8 && Equals(surface.Background, Theme.Brush("MenuGlass")),
+                    "native search text menu uses the shared rounded dark surface");
+                await WaitFor(() => {
+                    menu.UpdateLayout();
+                    return menu.Items.OfType<MenuItem>().All(item => {
+                        item.ApplyTemplate();
+                        return item.Template?.FindName("MenuRow", item) is Border;
+                    });
+                }, "native editing menu entries use the shared row template");
+                await CaptureSurface(menu, "text-menu-dark");
+                Theme.Apply(false, true);
+                await WaitFor(() => ((SolidColorBrush)surface.Background).Color == SystemColors.MenuColor,
+                    "native editing menu adopts opaque Windows high-contrast colors");
             } finally {
                 if (menu != null) menu.IsOpen = false;
                 Theme.Apply();
