@@ -703,8 +703,13 @@ namespace FrameShelf {
             Assert(((TextBlock)shell.FindName("ImageName")).Text == photo.Name, "favorite stays on current photo");
             var stage = (Grid)shell.FindName("CanvasArea");
             var fit = (Button)shell.FindName("Fit");
+            var zoom = ((TransformGroup)full.RenderTransform).Children.OfType<ScaleTransform>().Single();
             Wheel(stage, 120);
-            Assert(((string)fit.Content).StartsWith("118%"), "wheel over the image zooms");
+            Assert(Math.Abs(zoom.ScaleX - 1.18) < 0.001, "wheel over the image zooms");
+            Press(stage, Key.Subtract);
+            Assert(Math.Abs(zoom.ScaleX - 1) < 0.001, "keyboard minus undoes wheel zoom");
+            Press(stage, Key.Add);
+            Assert(Math.Abs(zoom.ScaleX - 1.18) < 0.001, "keyboard plus zooms without a mouse");
             Press(gallery, Key.Right);
             await WaitFor(() => full.Source != null && ((TextBlock)shell.FindName("ImageName")).Text != photo.Name, "arrow key advances");
             Assert((string)fit.Content == "适应窗口", "next photo begins at fit");
@@ -742,14 +747,44 @@ namespace FrameShelf {
             var stage = (Grid)shell.FindName("CanvasArea");
             var full = (Grid)shell.FindName("ViewerPage");
             var label = (TextBlock)shell.FindName("ImageIndex");
+            var fit = (Button)shell.FindName("Fit");
+            var actual = (Button)shell.FindName("ActualPixels");
             Assert(window.OpenDroppedImage(new DataObject(DataFormats.FileDrop, new[] { path })), "large image is accepted by the viewer");
             await WaitFor(() => image.Source is BitmapSource, "large image first renders a fit-size bitmap");
             Assert(((BitmapSource)image.Source).PixelWidth < width && label.Text.Contains("6000 × 1200"), "first paint limits decoded size but reports original dimensions");
             Wheel(stage, 120);
             await WaitFor(() => (image.Source as BitmapSource)?.PixelWidth == width, "zoom switches to the original pixels");
+            Click(actual);
+            await WaitFor(() => Math.Abs(DrawnDeviceWidth(image, stage) - width) < 4 &&
+                ((string)fit.Content).StartsWith("100%"), "1:1 renders the decoded panorama at its original device pixel scale");
+            double originalWindowWidth = window.Width;
+            try {
+                window.Width = originalWindowWidth - 90;
+                window.UpdateLayout();
+                await WaitFor(() => Math.Abs(DrawnDeviceWidth(image, stage) - width) < 4, "resizing keeps the panorama at 1:1");
+            } finally { window.Width = originalWindowWidth; window.UpdateLayout(); }
+            Click(fit);
+            await WaitFor(() => (string)fit.Content == "适应窗口" && DrawnDeviceWidth(image, stage) < width,
+                "fit restores the full panorama after 1:1");
             Assert(original.SequenceEqual(Sha256(path)), "preview and original decode leave the file unchanged");
             Press(stage, Key.Escape);
             await WaitFor(() => !full.IsVisible, "large image returns to the gallery");
+
+            string smallPath = Path.Combine(folder, "small.png");
+            var smallEncoder = new PngBitmapEncoder();
+            smallEncoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(32, 16, 96, 96, PixelFormats.Gray8, null, new byte[512], 32)));
+            using (var file = File.Create(smallPath)) smallEncoder.Save(file);
+            Assert(window.OpenDroppedImage(new DataObject(DataFormats.FileDrop, new[] { smallPath })), "small image opens");
+            await WaitFor(() => (image.Source as BitmapSource)?.PixelWidth == 32 && actual.IsEnabled, "small image is ready");
+            Click(actual);
+            await WaitFor(() => Math.Abs(DrawnDeviceWidth(image, stage) - 32) < 1, "1:1 shrinks an upscaled small image back to 32 pixels");
+            Press(stage, Key.Escape);
+            await WaitFor(() => !full.IsVisible, "small image returns to the gallery");
+        }
+
+        static double DrawnDeviceWidth(Image image, FrameworkElement stage) {
+            var drawing = VisualTreeHelper.GetContentBounds(image);
+            return drawing.IsEmpty ? 0 : image.TransformToAncestor(stage).TransformBounds(drawing).Width * VisualTreeHelper.GetDpi(stage).DpiScaleX;
         }
 
         static async Task CheckFullscreen(MainWindow window, Grid shell) {

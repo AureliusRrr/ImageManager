@@ -20,7 +20,7 @@ namespace FrameShelf {
         int detailRequestedVersion;
         readonly HashSet<Task<List<Photo>>> siblingWorkers = new HashSet<Task<List<Photo>>>();
 
-        bool fullscreenViewer;
+        bool fullscreenViewer, actualPixels;
         WindowState windowStateBeforeViewer;
         WindowStyle windowStyleBeforeViewer;
         ResizeMode resizeModeBeforeViewer;
@@ -281,6 +281,7 @@ namespace FrameShelf {
             settingFilm = false;
             ResetZoom();
             full.Source = null;
+            Find<Button>("ActualPixels").IsEnabled = false;
             Find<StackPanel>("ImageError").Visibility = Visibility.Visible;
             Find<Button>("Locate").Visibility = Visibility.Collapsed;
             Find<TextBlock>("ErrorText").Text = "正在读取图片…";
@@ -297,6 +298,7 @@ namespace FrameShelf {
                 if (version != loadVersion || closing) return;
                 originalPixelSize = size;
                 full.Source = bitmap;
+                Find<Button>("ActualPixels").IsEnabled = true;
                 Find<StackPanel>("ImageError").Visibility = Visibility.Collapsed;
                 UpdateViewerPosition();
             } catch (OperationCanceledException) { }
@@ -329,7 +331,9 @@ namespace FrameShelf {
                     if (version == loadVersion && !closing && !request.IsCancellationRequested &&
                         detail.PixelWidth == originalPixelSize.Width && detail.PixelHeight == originalPixelSize.Height) {
                         full.Source = detail;
+                        ReapplyPixelScale();
                         ClampPan();
+                        UpdateZoomText();
                     }
                 } catch (OperationCanceledException) { }
                   catch (Exception) { /* Keep the already displayed preview if the original becomes unavailable. */ }
@@ -393,7 +397,12 @@ namespace FrameShelf {
                 else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.None) { if (Find<Button>("Heart").IsEnabled) _ = ToggleCurrentFavorite(); }
                 else if (e.Key == Key.Home) { if (!loadingFavorite) ShowPhoto(0); }
                 else if (e.Key == Key.End) { if (!loadingFavorite) ShowPhoto(sequence.Count - 1); }
-                else if (e.Key == Key.D0 && Keyboard.Modifiers == ModifierKeys.Control) ResetZoom();
+                else if (Keyboard.Modifiers == ModifierKeys.Control && (e.Key == Key.D0 || e.Key == Key.NumPad0)) ResetZoom();
+                else if (Keyboard.Modifiers == ModifierKeys.Control && (e.Key == Key.D1 || e.Key == Key.NumPad1)) ShowActualPixels();
+                else if ((Keyboard.Modifiers & ~ModifierKeys.Shift) == ModifierKeys.None &&
+                    (e.Key == Key.Add || e.Key == Key.OemPlus || e.Key == Key.Subtract || e.Key == Key.OemMinus)) {
+                    ZoomBy(e.Key == Key.Add || e.Key == Key.OemPlus ? 1 : -1, 0, 0);
+                }
                 else return;
             } else if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control) {
                 ReportErrors(OpenImage);
@@ -416,13 +425,41 @@ namespace FrameShelf {
         }
 
         void ResetZoom() {
+            actualPixels = false;
             scale.ScaleX = scale.ScaleY = 1;
             pan.X = pan.Y = 0;
             EndPan();
             UpdateZoomText();
         }
+        // Convert the fitted bitmap's width in DIPs to device pixels so that 100%
+        // describes original pixels, not a multiple of the fit-to-window scale.
+        double PixelScale() {
+            var bitmap = full.Source as BitmapSource;
+            if (bitmap == null || originalPixelSize.Width <= 0 || stage.ActualWidth <= 0 || stage.ActualHeight <= 0) return 1;
+            var dpi = VisualTreeHelper.GetDpi(stage);
+            double fit = Math.Min(stage.ActualWidth / bitmap.Width, stage.ActualHeight / bitmap.Height);
+            return originalPixelSize.Width / (bitmap.Width * fit * dpi.DpiScaleX);
+        }
+        void ReapplyPixelScale() {
+            if (actualPixels) scale.ScaleX = scale.ScaleY = PixelScale();
+        }
+        void ShowActualPixels() {
+            if (full.Source == null) return;
+            actualPixels = true;
+            EndPan();
+            pan.X = pan.Y = 0;
+            ReapplyPixelScale();
+            ClampPan();
+            UpdateZoomText();
+            _ = RequestOriginalPixels();
+        }
         void UpdateZoomText() {
-            Find<Button>("Fit").Content = scale.ScaleX == 1 ? "适应窗口" : Math.Round(scale.ScaleX * 100) + "%  ·  适应窗口";
+            bool fitted = !actualPixels && scale.ScaleX == 1;
+            var fit = Find<Button>("Fit");
+            fit.Content = fitted ? "适应窗口" : Math.Round(scale.ScaleX / PixelScale() * 100) + "%  ·  适应窗口";
+            var actual = Find<Button>("ActualPixels");
+            actual.SetResourceReference(BackgroundProperty, actualPixels ? "ViewerTint" : "ViewerControl");
+            actual.SetResourceReference(ForegroundProperty, actualPixels ? "ViewerAccent" : "ViewerInk");
             stage.Cursor = scale.ScaleX > 1 ? Cursors.Hand : Cursors.Arrow;
         }
         void ClampPan() {
@@ -435,7 +472,9 @@ namespace FrameShelf {
             pan.Y = Math.Max(-y, Math.Min(y, pan.Y));
         }
         void ResizeViewer() {
+            ReapplyPixelScale();
             ClampPan();
+            UpdateZoomText();
             var bitmap = full.Source as BitmapSource;
             if (bitmap == null || stage.ActualWidth <= 0 || stage.ActualHeight <= 0) return;
             var dpi = VisualTreeHelper.GetDpi(this);
@@ -448,14 +487,18 @@ namespace FrameShelf {
         void ZoomWheel(object sender, MouseWheelEventArgs e) {
             if (full.Source == null) return;
             var pointer = e.GetPosition(stage);
-            double x = pointer.X - stage.ActualWidth / 2, y = pointer.Y - stage.ActualHeight / 2;
-            double previous = scale.ScaleX;
-            scale.ScaleX = scale.ScaleY = Math.Max(1, Math.Min(12, previous * Math.Pow(1.18, e.Delta / 120d)));
+            ZoomBy(e.Delta / 120d, pointer.X - stage.ActualWidth / 2, pointer.Y - stage.ActualHeight / 2);
+            e.Handled = true;
+        }
+        void ZoomBy(double steps, double x, double y) {
+            if (full.Source == null) return;
+            double previous = scale.ScaleX, pixel = PixelScale();
+            actualPixels = false;
+            scale.ScaleX = scale.ScaleY = Math.Max(Math.Min(1, pixel), Math.Min(Math.Max(12, pixel), previous * Math.Pow(1.18, steps)));
             double factor = scale.ScaleX / previous;
             pan.X = x - (x - pan.X) * factor; pan.Y = y - (y - pan.Y) * factor;
             ClampPan(); UpdateZoomText();
             if (scale.ScaleX > 1) _ = RequestOriginalPixels();
-            e.Handled = true;
         }
         void BeginPan(object sender, MouseButtonEventArgs e) {
             if (scale.ScaleX == 1 || !ReferenceEquals(e.OriginalSource, stage)) return;
