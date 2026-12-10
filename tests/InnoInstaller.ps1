@@ -206,20 +206,20 @@ try {
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'removing legacy MSI preserves the library area'
 
     SilentSetup $Setup 'defaults'
-    CheckInstall $default '1.1.10'
+    CheckInstall $default '1.1.11'
     Uninstall $default 'uninstall-default'
     Check ([InnoControls]::BrandedExecutable($Setup)) 'setup executable contains the FrameShelf icon'
     CustomWizard
-    CheckInstall $alternate '1.1.10'
+    CheckInstall $alternate '1.1.11'
     Check ([InnoControls]::BrandedExecutable((Join-Path $alternate 'FrameShelf.exe'))) 'installed executable contains the FrameShelf icon'
     CheckInstalledWebp $alternate
     SilentSetup $PreviousInno 'downgrade-blocked' $false
-    CheckInstall $alternate '1.1.10'
+    CheckInstall $alternate '1.1.11'
     Uninstall $alternate 'uninstall-before-upgrade'
     Run $PreviousInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
-    CheckInstall $alternate '1.1.9'
-    SilentSetup $Setup 'upgrade-from-1.1.9'
     CheckInstall $alternate '1.1.10'
+    SilentSetup $Setup 'upgrade-from-1.1.10'
+    CheckInstall $alternate '1.1.11'
     Uninstall $alternate 'uninstall-custom'
     Check (!(Test-Path $key) -and !(Test-Path (Join-Path $alternate 'FrameShelf.exe'))) 'uninstall removes application files and its setup record'
     foreach ($ext in 'jpg','jpeg','png','webp') {

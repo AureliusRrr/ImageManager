@@ -93,7 +93,7 @@ namespace FrameShelf {
             Bind("UpdateNotice", OpenUpdateSettings);
             Bind("Back", CloseViewer);
             Bind("Prev", () => Step(-1)); Bind("Next", () => Step(1));
-            Bind("Fit", ResetZoom);
+            Bind("Fit", ResetZoom); Bind("ActualPixels", ShowActualPixels);
             Bind("Fullscreen", ToggleViewerFullscreen);
             Find<Button>("Heart").Click += async (s, e) => await ToggleCurrentFavorite();
             Bind("Locate", () => Relocate(Current));
