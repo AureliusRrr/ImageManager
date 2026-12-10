@@ -10,6 +10,7 @@ DisableWelcomePage=no
 DisableDirPage=auto
 UsePreviousAppDir=yes
 WizardStyle=classic
+SetupIconFile=..\src\branding\FrameShelf.ico
 ShowLanguageDialog=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os

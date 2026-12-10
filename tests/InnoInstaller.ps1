@@ -1,8 +1,8 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Upgrade, [Parameter(Mandatory)][string]$LegacyMsi)
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$LegacyMsi)
 $ErrorActionPreference = 'Stop'
 $Setup = (Resolve-Path -LiteralPath $Setup).Path
-$Upgrade = (Resolve-Path -LiteralPath $Upgrade).Path
+$PreviousInno = (Resolve-Path -LiteralPath $PreviousInno).Path
 $LegacyMsi = (Resolve-Path -LiteralPath $LegacyMsi).Path
 $key = 'HKCU:\Software\FrameShelf\Inno'
 $legacyKey = 'HKCU:\Software\FrameShelf\Install'
@@ -59,6 +59,7 @@ function CheckInstalledWebp($directory) {
             if (!$shown) { Start-Sleep -Milliseconds 200 }
         } while (!$shown -and [DateTime]::UtcNow -lt $until)
         Check $shown 'installed viewer opens a transparent WebP with its original dimensions'
+        Check ([InnoControls]::BrandedWindow($p.MainWindowHandle)) 'installed viewer uses the FrameShelf title bar icon'
     } finally {
         if (!$p.HasExited) {
             if (!$p.CloseMainWindow() -or !$p.WaitForExit(5000)) { $p.Kill(); $p.WaitForExit() }
@@ -81,6 +82,54 @@ public static class InnoControls {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr param, StringBuilder text);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr p1, IntPtr p2);
+    [DllImport("user32.dll", EntryPoint="SendMessageW")] static extern IntPtr GetIcon(IntPtr hwnd, uint msg, IntPtr kind, IntPtr ignored);
+    [DllImport("user32.dll")] static extern IntPtr GetClassLongPtrW(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
+    [DllImport("user32.dll")] static extern bool DrawIconEx(IntPtr dc, int x, int y, IntPtr icon, int w, int h, uint step, IntPtr brush, uint flags);
+    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("shell32.dll", CharSet=CharSet.Unicode)] static extern uint ExtractIconEx(string file, int index, IntPtr large, out IntPtr small, uint count);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleBitmap(IntPtr dc, int w, int h);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr value);
+    [DllImport("gdi32.dll")] static extern bool PatBlt(IntPtr dc, int x, int y, int w, int h, uint rop);
+    [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr dc, int x, int y);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr value);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    static bool BrandedIcon(IntPtr icon) {
+        if (icon == IntPtr.Zero) return false;
+        var screen=GetDC(IntPtr.Zero);
+        var dc=CreateCompatibleDC(screen);
+        var bitmap=CreateCompatibleBitmap(screen,16,16);
+        var previous=SelectObject(dc,bitmap);
+        try {
+            PatBlt(dc,0,0,16,16,0x00000042); // BLACKNESS on transparent pixels
+            if (!DrawIconEx(dc,0,0,icon,16,16,0,IntPtr.Zero,3)) return false;
+            int blue=0, white=0;
+            for (int y=0;y<16;y++) for (int x=0;x<16;x++) {
+                uint px=GetPixel(dc,x,y);
+                int r=(int)(px&255), g=(int)((px>>8)&255), b=(int)((px>>16)&255);
+                if (Math.Abs(r-40)<=8 && Math.Abs(g-89)<=8 && Math.Abs(b-184)<=8) blue++;
+                if (r>=240 && g>=240 && b>=240) white++;
+            }
+            return blue>=18 && white>=12;
+        } finally {
+            SelectObject(dc,previous); DeleteObject(bitmap); DeleteDC(dc); ReleaseDC(IntPtr.Zero,screen);
+        }
+    }
+    public static bool BrandedWindow(IntPtr hwnd) {
+        // Prefer the small icon used by the title bar, then its class or large fallback.
+        var icon=GetIcon(hwnd,0x007F,IntPtr.Zero,IntPtr.Zero); // WM_GETICON, ICON_SMALL
+        if (icon==IntPtr.Zero) icon=GetClassLongPtrW(hwnd,-34); // GCLP_HICONSM
+        if (icon==IntPtr.Zero) icon=GetIcon(hwnd,0x007F,new IntPtr(1),IntPtr.Zero); // ICON_BIG
+        if (icon==IntPtr.Zero) icon=GetClassLongPtrW(hwnd,-14); // GCLP_HICON
+        return BrandedIcon(icon);
+    }
+    public static bool BrandedExecutable(string path) {
+        IntPtr icon;
+        if (ExtractIconEx(path,0,IntPtr.Zero,out icon,1)!=1 || icon==IntPtr.Zero) return false;
+        try { return BrandedIcon(icon); } finally { DestroyIcon(icon); }
+    }
     public static string Text(IntPtr h) {
         var sb=new StringBuilder(1024); SendMessage(h,0x000D,new IntPtr(sb.Capacity),sb); return sb.ToString();
     }
@@ -157,14 +206,19 @@ try {
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'removing legacy MSI preserves the library area'
 
     SilentSetup $Setup 'defaults'
-    CheckInstall $default '1.1.9'
+    CheckInstall $default '1.1.10'
     Uninstall $default 'uninstall-default'
+    Check ([InnoControls]::BrandedExecutable($Setup)) 'setup executable contains the FrameShelf icon'
     CustomWizard
-    CheckInstall $alternate '1.1.9'
-    CheckInstalledWebp $alternate
-    SilentSetup $Upgrade 'upgrade'
     CheckInstall $alternate '1.1.10'
-    SilentSetup $Setup 'downgrade-blocked' $false
+    Check ([InnoControls]::BrandedExecutable((Join-Path $alternate 'FrameShelf.exe'))) 'installed executable contains the FrameShelf icon'
+    CheckInstalledWebp $alternate
+    SilentSetup $PreviousInno 'downgrade-blocked' $false
+    CheckInstall $alternate '1.1.10'
+    Uninstall $alternate 'uninstall-before-upgrade'
+    Run $PreviousInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
+    CheckInstall $alternate '1.1.9'
+    SilentSetup $Setup 'upgrade-from-1.1.9'
     CheckInstall $alternate '1.1.10'
     Uninstall $alternate 'uninstall-custom'
     Check (!(Test-Path $key) -and !(Test-Path (Join-Path $alternate 'FrameShelf.exe'))) 'uninstall removes application files and its setup record'

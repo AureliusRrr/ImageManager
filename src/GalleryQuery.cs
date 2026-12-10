@@ -1,10 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 
 namespace FrameShelf {
     internal enum GallerySort { Newest, Oldest, Name, Modified, Largest }
     internal enum FileAvailability { All, Available, Missing }
+
+    // Presentation only: Windows may change logical sorting between releases.
+    internal static class FileNameOrder {
+        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern int StrCmpLogicalW(string left, string right);
+
+        internal static readonly IComparer<string> Logical = Comparer<string>.Create(StrCmpLogicalW);
+    }
 
     internal static class GalleryQuery {
         public static List<Photo> Apply(List<Photo> photos, string search, GallerySort sort, FileAvailability availability) {
@@ -20,7 +29,7 @@ namespace FrameShelf {
             // The library already orders newest first. LINQ's stable sorting keeps that order for ties.
             switch (sort) {
                 case GallerySort.Oldest: result = result.OrderBy(photo => photo.Added); break;
-                case GallerySort.Name: result = result.OrderBy(photo => photo.Name, StringComparer.CurrentCultureIgnoreCase); break;
+                case GallerySort.Name: result = result.OrderBy(photo => photo.Name, FileNameOrder.Logical); break;
                 case GallerySort.Modified: result = result.OrderByDescending(photo => photo.Stamp); break;
                 case GallerySort.Largest: result = result.OrderByDescending(photo => photo.Size); break;
             }
