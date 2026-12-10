@@ -132,7 +132,7 @@ function CustomWizard {
     $p=Start-Process -FilePath $Setup -ArgumentList ('/SP- /LANG=en /NORESTART /LOG="' + (Join-Path $logDir 'wizard.log') + '"') -PassThru
     try {
         $window=WaitControl { [InnoControls]::Window() } 'FrameShelf window'
-        $next=WaitControl { [InnoControls]::Find($window,'Button','Next >',$false) } 'Welcome Next'
+        $next=WaitControl { [InnoControls]::Find($window,'Button','Next',$false) } 'Welcome Next'
         Check ([InnoControls]::Find($window,'Edit','\Programs\FrameShelf',$true) -eq [IntPtr]::Zero) 'wizard first shows a separate welcome page'
         [InnoControls]::Click($next)
         $edit=WaitControl { [InnoControls]::Find($window,'Edit','\Programs\FrameShelf',$true) } 'destination field'
