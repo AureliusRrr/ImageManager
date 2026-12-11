@@ -82,6 +82,7 @@ namespace FrameShelf {
             CheckSameMetadataReplacement(output, fixtures);
             CheckBackup(output,fixtures);
             CheckReleaseSource(output);
+            Program.ConfigureDpi();
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             Theme.Apply(); Theme.Styles();
             string data = Path.Combine(output, "data");
@@ -145,9 +146,11 @@ namespace FrameShelf {
                                     try {
                                         var settingsShell = (Grid)settingsWindow.Content;
                                         var viewer = (Grid)settingsShell.FindName("ViewerPage");
-                                        Click((Button)settingsShell.FindName("OpenImage"));
+                                        Assert(settingsShell.FindName("OpenImage") == null && ApplicationCommands.Open.CanExecute(null, settingsWindow),
+                                            "the toolbar omits the Open Image button but keeps its command");
+                                        ApplicationCommands.Open.Execute(null, settingsWindow);
                                         await WaitFor(() => viewer.IsVisible && ((Image)settingsShell.FindName("FullImage")).Source != null,
-                                            "the gallery Open Image button opens the chosen file");
+                                            "the gallery Open Image command opens the chosen file");
                                         var stage = (Grid)settingsShell.FindName("CanvasArea");
                                         var name = (TextBlock)settingsShell.FindName("ImageName");
                                         var film = (ListBox)settingsShell.FindName("Film");
@@ -445,8 +448,27 @@ namespace FrameShelf {
             Assert(((SolidColorBrush)layout.Background).Color == Color.FromRgb(250,250,252),
                 "the settings canvas shares the gallery background");
             await Capture(owner, "settings-light");
+            var root = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(backupFolder), new string('长', 85))).FullName;
+            library.AddRoot(root);
             nav.SelectedIndex=1;
-            Assert(Logical<Button>(body).Any(b=>Equals(b.Content,"添加目录")), "Library category exposes source folders");
+            var paths = Logical<ListBox>(body).Single(x => x.Name == "ScanDirectories");
+            var surface = Logical<Border>(body).Single(x => x.Name == "ScanDirectorySurface");
+            var add = Logical<Button>(body).Single(b => b.Name == "AddScanDirectory");
+            Assert(add.IsEnabled && paths.Items.Cast<string>().Contains(root), "Library category includes the Add Folder control and shows registered sources");
+            paths.SelectedItem = root;
+            owner.UpdateLayout();
+            var row = (ListBoxItem)paths.ItemContainerGenerator.ContainerFromItem(root);
+            var pathText = Descendant<TextBlock>(row);
+            Assert(pathText.TextWrapping == TextWrapping.Wrap && Equals(pathText.ToolTip, root), "scan directory paths wrap and expose their full text");
+            Assert(Equals(surface.Background, Theme.Brush("Base")) && Equals(row.Foreground, Theme.Brush("Ink")), "source list matches the light settings palette");
+            Theme.Apply(true, false);
+            Assert(Equals(surface.Background, Theme.Brush("Base")) && Equals(paths.Background, Brushes.Transparent) &&
+                Equals(row.Foreground, Theme.Brush("Ink")), "scan directory panel and selected path follow the dark palette without a white surface");
+            await Capture(owner, "settings-sources-dark");
+            Theme.Apply(false, true);
+            Assert(((SolidColorBrush)surface.Background).Color == SystemColors.WindowColor &&
+                ((SolidColorBrush)row.Foreground).Color == SystemColors.WindowTextColor, "scan directory controls follow Windows high contrast");
+            Theme.Apply(false, false);
             nav.SelectedIndex=2;
             var buttons=Logical<Button>(body).Select(b=>b.Content as string).ToList();
             Assert(buttons.Contains("立即备份") && buttons.Contains("从备份恢复…") && buttons.Contains("更改位置…"),"backup category exposes backup and restore controls");
@@ -728,6 +750,7 @@ namespace FrameShelf {
             await CheckAppearance(w, gallery);
             await CheckGalleryKeys(w, gallery);
             await CheckContextMenu(shell, gallery);
+            await CheckSelection(shell, gallery, library);
             await CheckTextEditorMenu((TextBox)shell.FindName("SearchBox"));
             int unfiltered = gallery.Items.Count;
             await CheckSettingsReturn(shell, gallery);
@@ -860,18 +883,65 @@ namespace FrameShelf {
             await WaitFor(() => !full.IsVisible, "small image returns to the gallery");
         }
 
+        static async Task CheckSelection(Grid shell, ListBox gallery, Library library) {
+            var toggle = (Button)shell.FindName("SelectionToggle");
+            var favorite = (Button)shell.FindName("BatchFavorite");
+            var move = (Button)shell.FindName("BatchMove");
+            var delete = (Button)shell.FindName("BatchDelete");
+            var viewer = (Grid)shell.FindName("ViewerPage");
+            gallery.UnselectAll();
+            Click(toggle);
+            await WaitFor(() => gallery.SelectionMode == SelectionMode.Multiple && favorite.IsVisible && move.IsVisible && delete.IsVisible,
+                "Select switches to a visible batch toolbar");
+            Assert(!favorite.IsEnabled && !move.IsEnabled && !delete.IsEnabled, "batch actions require a selection");
+            var photos = gallery.Items.OfType<Photo>().Where(p => !p.Missing && !p.Favorite && File.Exists(p.FilePath)).Take(2).ToArray();
+            foreach (var photo in photos) gallery.SelectedItems.Add(photo);
+            Assert(gallery.SelectedItems.Count == 2 && favorite.IsEnabled && move.IsEnabled && delete.IsEnabled,
+                "two independent tiles enable batch favorite, move and delete");
+            await Capture(Window.GetWindow(gallery), "gallery-selection");
+            var owner = Window.GetWindow(gallery);
+            var width = owner.Width;
+            try {
+                owner.Width = owner.MinWidth;
+                owner.UpdateLayout();
+                foreach (var button in new[] { favorite, move, delete, toggle }) {
+                    var bounds = button.TransformToAncestor(shell).TransformBounds(new Rect(button.RenderSize));
+                    Assert(bounds.Left >= 0 && bounds.Right <= shell.ActualWidth + 1 && bounds.Width >= 44,
+                        button.Name + " remains usable in a narrow window");
+                }
+                await Capture(owner, "gallery-selection-compact");
+            } finally { owner.Width = width; owner.UpdateLayout(); }
+            Press(gallery, Key.Enter);
+            Assert(!viewer.IsVisible, "Enter does not open a photo while selecting");
+            foreach (var photo in photos.Where(p => !gallery.SelectedItems.Contains(p))) gallery.SelectedItems.Add(photo);
+            var hashes = photos.Select(p => File.ReadAllBytes(p.FilePath)).ToArray();
+            var missing = new Photo { FilePath = photos[0].FilePath, Missing = true };
+            var export = MainWindow.CreateFileExportData(new[] { photos[0], photos[1], photos[0], missing });
+            Assert(export != null && export.GetDataPresent(DataFormats.FileDrop, false) &&
+                ((string[])export.GetData(DataFormats.FileDrop, false)).SequenceEqual(photos.Select(p => p.FilePath)) &&
+                MainWindow.FileExportEffect == DragDropEffects.Copy &&
+                MainWindow.CreateFileExportData(new[] { missing }) == null, "drag-out emits original Windows file paths once, using Copy only and omitting missing images");
+            Click(favorite);
+            await WaitFor(() => photos.All(p => library.ByPath(p.FilePath)?.Favorite == true), "Batch Favorite applies to both pictures");
+            Assert(photos.Select((p, i) => File.ReadAllBytes(p.FilePath).SequenceEqual(hashes[i])).All(same => same),
+                "batch favorite and drag-out data preparation leave original bytes untouched");
+            if (gallery.SelectionMode == SelectionMode.Multiple) Press(gallery, Key.Escape);
+            Assert(gallery.SelectionMode == SelectionMode.Single && !favorite.IsVisible && !move.IsVisible && !delete.IsVisible,
+                "leaving selection mode restores single-item browsing");
+            library.Favorite(photos.Select(p => p.Id).ToArray(), false);
+        }
+
         static async Task CheckContextMenu(Grid shell, ListBox gallery) {
             if (gallery.SelectedItem == null) gallery.SelectedIndex = 0;
-            var actionButton = (Button)shell.FindName("BatchMenu");
             ContextMenu menu = null;
             try {
                 Theme.Apply(false, false);
-                Click(actionButton);
+                Press(gallery, Key.Apps);
                 await WaitFor(() => {
                     menu = PresentationSource.CurrentSources.OfType<PresentationSource>()
                         .Where(source => source.RootVisual != null)
                         .Select(source => source.RootVisual as ContextMenu ?? Descendant<ContextMenu>(source.RootVisual))
-                        .FirstOrDefault(candidate => candidate != null && candidate.IsOpen && candidate.PlacementTarget == actionButton);
+                        .FirstOrDefault(candidate => candidate != null && candidate.IsOpen && (candidate.PlacementTarget == gallery || candidate.PlacementTarget is ListBoxItem));
                     return menu != null;
                 }, "the real gallery action menu opens");
                 menu.ApplyTemplate();
@@ -1036,13 +1106,19 @@ namespace FrameShelf {
 
                 w.Width = w.MinWidth; w.Height = w.MinHeight;
                 w.UpdateLayout();
-                foreach (var name in new[] { "SearchBox", "AddRoot", "SortPhotos", "FilterFiles" }) {
+                Assert(shell.FindName("AddRoot") == null && shell.FindName("BatchMenu") == null &&
+                    shell.FindName("OpenImage") == null, "old toolbar actions are replaced by selection");
+                var heading = (TextBlock)shell.FindName("TitleText");
+                Assert(TextOptions.GetTextFormattingMode(heading) == TextFormattingMode.Ideal &&
+                    TextOptions.GetTextRenderingMode(heading) == TextRenderingMode.Grayscale, "gallery heading uses grayscale anti-aliasing with smooth outline measurement");
+                foreach (var name in new[] { "SearchBox", "SelectionToggle", "SortPhotos", "FilterFiles" }) {
                     var control = (FrameworkElement)shell.FindName(name);
                     var rect = control.TransformToAncestor(shell).TransformBounds(new Rect(control.RenderSize));
-                    Assert(rect.Left >= 0 && rect.Right <= shell.ActualWidth + 1 && rect.Width > 80, name + " fits at minimum width");
+                    Assert(rect.Left >= 0 && rect.Right <= shell.ActualWidth + 1 && rect.Width >= 52, name + " fits at minimum width");
                 }
-                Assert(searchHint.Text == "搜索图片" && !searchShortcut.IsVisible,
-                    "narrow search uses a complete short label rather than an ellipsis");
+                bool compact = searchBox.ActualWidth < 215;
+                Assert(searchHint.Text == (compact ? "搜索图片" : "搜索文件名或路径") && searchShortcut.IsVisible != compact,
+                    "narrow-window search shows the complete label appropriate to its available width");
                 var hintWidth = new FormattedText(searchHint.Text, System.Globalization.CultureInfo.CurrentUICulture,
                     searchHint.FlowDirection, new Typeface(searchHint.FontFamily, searchHint.FontStyle, searchHint.FontWeight, searchHint.FontStretch),
                     searchHint.FontSize, searchHint.Foreground, VisualTreeHelper.GetDpi(searchHint).PixelsPerDip).Width;

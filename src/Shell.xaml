@@ -14,6 +14,12 @@
             <Grid Margin="0,0,14,16">
               <Border x:Name="Surface" CornerRadius="10" Background="Transparent"/>
               <ContentPresenter/>
+              <Border x:Name="SelectionBadge" Visibility="Collapsed" IsHitTestVisible="False" HorizontalAlignment="Left"
+                      VerticalAlignment="Top" Margin="8" Width="25" Height="25" CornerRadius="6"
+                      Background="{DynamicResource Surface}" BorderBrush="{DynamicResource MenuEdge}" BorderThickness="1">
+                <TextBlock x:Name="SelectionCheck" Visibility="Collapsed" Text="&#xE73E;" FontFamily="{StaticResource IconFont}"
+                           FontSize="13" Foreground="{DynamicResource OnAccent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+              </Border>
               <Border x:Name="Outline" IsHitTestVisible="False" CornerRadius="10" BorderThickness="1"/>
             </Grid>
             <ControlTemplate.Triggers>
@@ -25,6 +31,14 @@
                 <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Tint}"/>
                 <Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource Accent}"/>
                 <Setter TargetName="Outline" Property="BorderThickness" Value="2"/>
+              </Trigger>
+              <DataTrigger Binding="{Binding SelectionMode, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="Multiple">
+                <Setter TargetName="SelectionBadge" Property="Visibility" Value="Visible"/>
+              </DataTrigger>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="SelectionBadge" Property="Background" Value="{DynamicResource Accent}"/>
+                <Setter TargetName="SelectionBadge" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                <Setter TargetName="SelectionCheck" Property="Visibility" Value="Visible"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocusWithin" Value="True">
                 <Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource Accent}"/>
@@ -119,7 +133,7 @@
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <Grid Margin="0,0,14,0">
         <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="16*" MaxWidth="390"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="16*" MaxWidth="390"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <Grid>
           <TextBox x:Name="SearchBox" Height="36" Padding="33,0,36,0" VerticalContentAlignment="Center"
@@ -145,21 +159,16 @@
                   MinHeight="0" Width="29" Padding="0" FontFamily="{StaticResource IconFont}" FontSize="11" Content="&#xE711;"
                   ToolTip="清除搜索" AutomationProperties.Name="清除搜索" Visibility="Collapsed"/>
         </Grid>
-        <Button x:Name="BatchMenu" Grid.Column="2" Margin="12,0,0,0" IsEnabled="False" AutomationProperties.Name="批量操作">
-          <StackPanel Orientation="Horizontal">
-            <TextBlock Text="操作"/>
-            <TextBlock Text="&#xE70D;" FontFamily="{StaticResource IconFont}" FontSize="9" Margin="7,0,0,0" VerticalAlignment="Center"/>
-          </StackPanel>
-        </Button>
-        <Button x:Name="OpenImage" Grid.Column="3" Margin="8,0,0,0" Content="打开图片"
-                ToolTip="打开图片 (Ctrl+O)" AutomationProperties.Name="打开图片"/>
-        <Button x:Name="AddRoot" Grid.Column="4" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
-                AutomationProperties.Name="添加目录">
-          <StackPanel Orientation="Horizontal">
-            <Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center"><Canvas Width="20" Height="20"><Path Data="M13,16 H3.5 A1.5,1.5 0 0 1 2,14.5 V5.5 A1.5,1.5 0 0 1 3.5,4 H7 L9,6 H16.5 A1.5,1.5 0 0 1 18,7.5 V10 M15,12 V18 M12,15 H18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.65" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/></Canvas></Viewbox>
-            <TextBlock Text="添加目录"/>
-          </StackPanel>
-        </Button>
+        <StackPanel x:Name="BatchActions" Grid.Column="2" Orientation="Horizontal" Visibility="Collapsed" Margin="8,0,0,0">
+          <Button x:Name="BatchFavorite" Content="收藏" IsEnabled="False" Margin="0,0,6,0" Padding="9,0"
+                  ToolTip="收藏选中的图片" AutomationProperties.Name="批量收藏"/>
+          <Button x:Name="BatchMove" Content="移动" IsEnabled="False" Margin="0,0,6,0" Padding="9,0"
+                  ToolTip="移动选中的可用原图到其他目录" AutomationProperties.Name="移动选中的原图"/>
+          <Button x:Name="BatchDelete" Content="删除" IsEnabled="False" Padding="9,0"
+                  ToolTip="将选中的可用原图移到 Windows 回收站" AutomationProperties.Name="将选中的原图移到回收站"/>
+        </StackPanel>
+        <Button x:Name="SelectionToggle" Grid.Column="3" Content="选择" MinWidth="60" Margin="8,0,0,0"
+                ToolTip="多选图库中的图片" AutomationProperties.Name="选择图片"/>
       </Grid>
 
       <Grid Grid.Row="1" Margin="0,23,14,15">
@@ -182,7 +191,7 @@
       </Grid>
 
       <ListBox x:Name="Gallery" Grid.Row="2" ItemTemplate="{StaticResource PhotoCard}" ItemContainerStyle="{StaticResource Tile}"
-               SelectionMode="Extended" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
+               SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
                ScrollViewer.VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="Transparent" Padding="0"
                AutomationProperties.Name="图片图库">
         <ListBox.ItemsPanel><ItemsPanelTemplate><f:Tiles/></ItemsPanelTemplate></ListBox.ItemsPanel>
@@ -195,7 +204,7 @@
         <TextBlock x:Name="EmptyTitle" FontSize="22" FontWeight="SemiBold" TextAlignment="Center" TextWrapping="Wrap"/>
         <TextBlock x:Name="EmptyHint" Foreground="{DynamicResource Muted}" Margin="0,7,0,17" TextWrapping="Wrap" TextAlignment="Center"/>
         <StackPanel x:Name="EmptyActions" Orientation="Horizontal" HorizontalAlignment="Center">
-          <Button x:Name="EmptyAdd" Content="选择图片目录" Style="{StaticResource PrimaryButton}"/>
+          <Button x:Name="EmptyAdd" Content="设置扫描目录" Style="{StaticResource PrimaryButton}"/>
           <Button x:Name="EmptyRestore" Content="从备份恢复" Margin="8,0,0,0"/>
         </StackPanel>
         <Button x:Name="ResetFilters" Content="清除筛选" HorizontalAlignment="Center" Visibility="Collapsed"/>

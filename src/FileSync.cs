@@ -135,15 +135,24 @@ namespace FrameShelf {
             if (available.Count == 0) return;
             var move = new MenuItem { Header = missing.Count == 0 ? "移动到" : "移动可用原图到" };
             foreach(string dir in library.Targets()) AddMenuItem(move,dir,()=>RunBatch(available,dir));
-            AddMenuItem(move,"选择目标目录…",()=>{
-                using (var picker=new Forms.FolderBrowserDialog {Description="移动原文件到目录",ShowNewFolderButton=true}) {
-                    if(picker.ShowDialog(new NativeOwner(this))==Forms.DialogResult.OK) RunBatch(available,picker.SelectedPath);
-                }
-            });
+            AddMenuItem(move, "选择目标目录…", () => ChooseBatchDestination(available));
             menu.Items.Add(move);
-            AddMenuItem(menu, missing.Count == 0 ? "移到回收站…" : "将可用原图移到回收站…",()=>{
-                if(MessageBox.Show(this,"将选中的 "+available.Count+" 个原文件移到 Windows 回收站？","移到回收站",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes)RunBatch(available,null);
-            });
+            AddMenuItem(menu, missing.Count == 0 ? "移到回收站…" : "将可用原图移到回收站…",
+                () => ConfirmBatchRecycle(available));
+        }
+
+        void ChooseBatchDestination(List<Photo> available) {
+            if (available.Count == 0) return;
+            using (var picker = new Forms.FolderBrowserDialog { Description = "移动原文件到目录", ShowNewFolderButton = true }) {
+                if (picker.ShowDialog(new NativeOwner(this)) == Forms.DialogResult.OK) RunBatch(available, picker.SelectedPath);
+            }
+        }
+
+        void ConfirmBatchRecycle(List<Photo> available) {
+            if (available.Count == 0) return;
+            if (MessageBox.Show(this, "将选中的 " + available.Count + " 个原文件移到 Windows 回收站？",
+                "移到回收站", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                RunBatch(available, null);
         }
         async void RunBatch(List<Photo> items,string directory) {
             if(batchActive)return;

@@ -22,7 +22,7 @@ namespace FrameShelf {
             var ids = selected.Select(p => p.Id).ToArray();
             if (selected.Count == 1) {
                 var photo = selected[0];
-                AddMenuItem(menu, "打开大图", () => OpenGalleryPhoto(photo));
+                if (!SelectionActive) AddMenuItem(menu, "打开大图", () => OpenGalleryPhoto(photo));
                 AddMenuItem(menu, "复制文件路径", () => Clipboard.SetText(photo.FilePath));
                 if (!photo.Missing) AddMenuItem(menu, "在资源管理器中显示", () => {
                     if (!File.Exists(photo.FilePath)) throw new FileNotFoundException("找不到原文件。", photo.FilePath);
@@ -31,11 +31,7 @@ namespace FrameShelf {
                 menu.Items.Add(new Separator());
             }
             bool add = selected.Any(p => !p.Favorite);
-            AddMenuItem(menu, add ? "加入收藏" : "取消收藏", () => {
-                library.Favorite(ids, add);
-                RefreshGallery(CurrentAnchor());
-                Find<TextBlock>("Status").Text = add ? "已加入我的收藏" : "已取消收藏";
-            });
+            AddMenuItem(menu, add ? "加入收藏" : "取消收藏", () => FavoriteGallerySelection(selected));
             AddMenuItem(menu, "加入收藏夹…", () => ChooseAlbums(ids));
             if (page != Recent && page != Favorites) AddMenuItem(menu, "从此收藏夹移除", () => {
                 library.Group(page, ids, false);
@@ -43,6 +39,14 @@ namespace FrameShelf {
             });
             AddFileActions(menu, selected);
             menu.IsOpen = true;
+        }
+
+        void FavoriteGallerySelection(List<Photo> selected) {
+            if (selected.Count == 0) return;
+            bool add = selected.Any(p => !p.Favorite);
+            library.Favorite(selected.Select(p => p.Id), add);
+            RefreshGallery(CurrentAnchor());
+            Find<TextBlock>("Status").Text = add ? "已加入我的收藏" : "已取消收藏";
         }
 
         void CreateAlbum() { EditAlbum(null); }

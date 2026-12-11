@@ -61,6 +61,7 @@ function CheckInstalledWebp($directory) {
         } while (!$shown -and [DateTime]::UtcNow -lt $until)
         Check $shown 'installed viewer opens a transparent WebP with its original dimensions'
         Check ([InnoControls]::BrandedWindow($p.MainWindowHandle)) 'installed viewer uses the FrameShelf title bar icon'
+        Check ([InnoControls]::PerMonitorWindow($p.MainWindowHandle)) 'installed window uses native Per-Monitor V2 scaling'
     } finally {
         if (!$p.HasExited) {
             if (!$p.CloseMainWindow() -or !$p.WaitForExit(5000)) { $p.Kill(); $p.WaitForExit() }
@@ -144,7 +145,7 @@ function CheckSkipUpgrade {
         CheckFavorite $alternate $photo -SetFavorite
         Check (Test-Path -LiteralPath (Join-Path $gallery 'library.sqlite')) 'old installed app wrote a real gallery database'
         SilentSetup $Setup 'skip-upgrade-from-1.1.9'
-        CheckInstall $alternate '1.1.15'
+        CheckInstall $alternate '1.1.16'
         CheckFavorite $alternate $photo
         Check ((Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash -eq $hash) 'skipped-version upgrade preserves the original PNG byte-for-byte'
     } finally {
@@ -159,6 +160,11 @@ using System.Text;
 using System.Collections.Generic;
 
 public static class InnoControls {
+    [DllImport("user32.dll")] static extern IntPtr GetWindowDpiAwarenessContext(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool AreDpiAwarenessContextsEqual(IntPtr first, IntPtr second);
+    public static bool PerMonitorWindow(IntPtr hwnd) {
+        return hwnd != IntPtr.Zero && AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(hwnd), new IntPtr(-4));
+    }
     delegate bool EnumProc(IntPtr hwnd, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc, IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr hwnd, EnumProc proc, IntPtr data);
@@ -291,20 +297,20 @@ try {
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'removing legacy MSI preserves the library area'
 
     SilentSetup $Setup 'defaults'
-    CheckInstall $default '1.1.15'
+    CheckInstall $default '1.1.16'
     Uninstall $default 'uninstall-default'
     Check ([InnoControls]::BrandedExecutable($Setup)) 'setup executable contains the FrameShelf icon'
     CustomWizard
-    CheckInstall $alternate '1.1.15'
+    CheckInstall $alternate '1.1.16'
     Check ([InnoControls]::BrandedExecutable((Join-Path $alternate 'FrameShelf.exe'))) 'installed executable contains the FrameShelf icon'
     CheckInstalledWebp $alternate
     SilentSetup $PreviousInno 'downgrade-blocked' $false
-    CheckInstall $alternate '1.1.15'
+    CheckInstall $alternate '1.1.16'
     Uninstall $alternate 'uninstall-before-upgrade'
     Run $PreviousInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
-    CheckInstall $alternate '1.1.14'
-    SilentSetup $Setup 'upgrade-from-1.1.14'
     CheckInstall $alternate '1.1.15'
+    SilentSetup $Setup 'upgrade-from-1.1.15'
+    CheckInstall $alternate '1.1.16'
     Uninstall $alternate 'uninstall-custom'
     Check (!(Test-Path $key) -and !(Test-Path (Join-Path $alternate 'FrameShelf.exe'))) 'uninstall removes application files and its setup record'
     foreach ($ext in 'jpg','jpeg','png','webp') {

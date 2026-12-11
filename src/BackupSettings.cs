@@ -108,10 +108,34 @@ namespace FrameShelf {
 
         UIElement SettingsLibrary() {
             var panel = new StackPanel();
-            var paths = new ListBox { Margin = new Thickness(0, 12, 0, 8), MinHeight = 85, MaxHeight = 145, ItemsSource = library.Roots() };
-            panel.Children.Add(paths);
+            var paths = new ListBox { Name = "ScanDirectories", MaxHeight = 156,
+                Background = System.Windows.Media.Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(4) };
+            paths.Style = (Style)Application.Current.FindResource("SettingsNavigation");
+            paths.SetResourceReference(Control.ForegroundProperty, "Ink");
+            System.Windows.Automation.AutomationProperties.SetName(paths, "扫描目录列表");
+            var pathText = new FrameworkElementFactory(typeof(TextBlock));
+            pathText.SetBinding(TextBlock.TextProperty, new Binding());
+            pathText.SetBinding(FrameworkElement.ToolTipProperty, new Binding());
+            pathText.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+            paths.ItemTemplate = new DataTemplate { VisualTree = pathText };
+            var empty = new TextBlock { Text = "尚未添加扫描目录", Margin = new Thickness(12,10,12,10), TextWrapping = TextWrapping.Wrap };
+            empty.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            var listing = new Grid();
+            listing.Children.Add(paths);
+            listing.Children.Add(empty);
+            var listFrame = new Border { Name = "ScanDirectorySurface", Child = listing,
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Margin = new Thickness(0,0,0,10) };
+            listFrame.SetResourceReference(Border.BackgroundProperty, "Base");
+            listFrame.SetResourceReference(Border.BorderBrushProperty, "Edge");
+            panel.Children.Add(listFrame);
+            Action refreshPaths = () => {
+                paths.ItemsSource = library.Roots();
+                paths.Visibility = paths.HasItems ? Visibility.Visible : Visibility.Collapsed;
+                empty.Visibility = paths.HasItems ? Visibility.Collapsed : Visibility.Visible;
+            };
+            refreshPaths();
             var sources = new WrapPanel();
-            var add = new Button { Content = "添加目录" };
+            var add = new Button { Name = "AddScanDirectory", Content = "添加目录" };
             var remove = new Button { Content = "停止扫描", Margin = new Thickness(8,0,0,0), IsEnabled = false };
             var scan = new Button { Content = "重新扫描", Margin = new Thickness(8,0,0,0) };
             sources.Children.Add(add); sources.Children.Add(remove); sources.Children.Add(scan); panel.Children.Add(sources);
@@ -122,7 +146,7 @@ namespace FrameShelf {
             panel.Children.Add(feedback);
             add.Click += async (s,e) => {
                 sources.IsEnabled = false;
-                try { await AddDirectoryCore(false); paths.ItemsSource = library.Roots(); }
+                try { await AddDirectoryCore(false); refreshPaths(); }
                 catch (Exception error) { MessageBox.Show(this, error.Message, "添加目录"); }
                 finally { sources.IsEnabled = true; }
             };
@@ -138,7 +162,7 @@ namespace FrameShelf {
                 if (MessageBox.Show(this,"停止从这个目录收录新图？已入库的图片和收藏会保留。","停止扫描",
                     MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No) != MessageBoxResult.Yes) return;
                 library.RemoveRoot(path);
-                paths.ItemsSource = library.Roots();
+                refreshPaths();
                 UpdateWatches();
             });
             return SettingsCard("扫描目录", "帧集会收录这些目录及其子目录中的图片，不移动原文件。", panel);

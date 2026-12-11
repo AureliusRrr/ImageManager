@@ -42,7 +42,7 @@ namespace FrameShelf {
         List<Photo> photos = new List<Photo>();
         List<Photo> sequence = new List<Photo>();
         int position = -1, loadVersion;
-        bool external, settingFilm, loadingFavorite, closing;
+        bool external, settingFilm, loadingFavorite, closing, restoringGallerySelection;
         Point? drag;
         Photo Current { get { return position < 0 ? null : sequence[position]; } }
 
@@ -61,6 +61,7 @@ namespace FrameShelf {
             using (var markup = Assembly.GetExecutingAssembly().GetManifestResourceStream("Shell.xaml"))
                 shell = (Grid)XamlReader.Load(markup);
             Content = shell;
+            Theme.SetHeadingText(Find<TextBlock>("TitleText"));
             gallery = Find<ListBox>("Gallery"); film = Find<ListBox>("Film");
             film.Visibility = ShowViewerFilm ? Visibility.Visible : Visibility.Collapsed;
             searchBox = Find<TextBox>("SearchBox"); sortPhotos = Find<ComboBox>("SortPhotos"); filterFiles = Find<ComboBox>("FilterFiles");
@@ -91,9 +92,11 @@ namespace FrameShelf {
                 (s, e) => { ReportErrors(OpenImage); e.Handled = true; },
                 (s, e) => { e.CanExecute = CanOpenImage; e.Handled = true; }));
             InputBindings.Add(new KeyBinding(ApplicationCommands.Open, Key.O, ModifierKeys.Control));
-            Find<Button>("OpenImage").Command = ApplicationCommands.Open;
-            Bind("AddRoot", AddDirectory); Bind("EmptyAdd", AddDirectory);
-            Bind("BatchMenu", () => OpenGalleryMenu(Find<Button>("BatchMenu"), PlacementMode.Bottom));
+            Bind("EmptyAdd", () => OpenSettingsAt(1));
+            Bind("SelectionToggle", () => SetSelectionMode(!SelectionActive));
+            Bind("BatchFavorite", () => FavoriteGallerySelection(SelectedGalleryPhotos()));
+            Bind("BatchMove", () => ChooseBatchDestination(SelectedGalleryPhotos().Where(p => !p.Missing).ToList()));
+            Bind("BatchDelete", () => ConfirmBatchRecycle(SelectedGalleryPhotos().Where(p => !p.Missing).ToList()));
             Bind("SettingsButton", OpenSettings);
             Bind("UpdateNotice", OpenUpdateSettings);
             Bind("Back", CloseViewer);
@@ -110,7 +113,7 @@ namespace FrameShelf {
 
             gallery.MouseDoubleClick += (s, e) => {
                 var item = PhotoAt(e.OriginalSource as DependencyObject);
-                if (e.ChangedButton == MouseButton.Left && item != null &&
+                if (!SelectionActive && e.ChangedButton == MouseButton.Left && item != null &&
                     (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Shift)) == 0) {
                     OpenGalleryPhoto(item); e.Handled = true;
                 }
@@ -118,7 +121,10 @@ namespace FrameShelf {
             gallery.PreviewMouseRightButtonDown += (s, e) => {
                 var item = PhotoAt(e.OriginalSource as DependencyObject);
                 if (item == null) return;
-                if (!gallery.SelectedItems.Contains(item)) gallery.SelectedItem = item;
+                if (!gallery.SelectedItems.Contains(item)) {
+                    if (SelectionActive) gallery.SelectedItems.Add(item);
+                    else gallery.SelectedItem = item;
+                }
                 OpenGalleryMenu(gallery, PlacementMode.MousePoint);
                 e.Handled = true;
             };
@@ -126,7 +132,7 @@ namespace FrameShelf {
                 if (gallery.SelectedItems.Count == 0) return;
                 OpenGalleryMenu(gallery, PlacementMode.MousePoint); e.Handled = true;
             };
-            gallery.SelectionChanged += (s, e) => UpdateGalleryCount();
+            gallery.SelectionChanged += (s, e) => { if (!restoringGallerySelection) UpdateGalleryCount(); };
             film.SelectionChanged += (s, e) => { if (!settingFilm && film.SelectedIndex >= 0) ShowPhoto(film.SelectedIndex); };
             film.PreviewMouseWheel += (s, e) => {
                 var scroll = Descendant<ScrollViewer>(film);
@@ -140,6 +146,10 @@ namespace FrameShelf {
             stage.MouseLeftButtonUp += (s, e) => EndPan();
             stage.LostMouseCapture += (s, e) => { drag = null; };
             stage.SizeChanged += (s, e) => ResizeViewer();
+            DpiChanged += (s, e) => Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                if (!closing && position >= 0) ResizeViewer();
+            }));
+            WireFileExport();
             PreviewKeyDown += HandleKeys;
             AllowDrop = true;
             PreviewDragEnter += PreviewImageDrop;
@@ -250,8 +260,6 @@ namespace FrameShelf {
             exitBackup?.GetAwaiter().GetResult();
         }
 
-        async void AddDirectory() { await AddDirectoryCore(true); }
-
         async Task AddDirectoryCore(bool goToRecent) {
             if (scanTask != null) { Find<TextBlock>("Status").Text = "当前扫描结束后可以添加目录。"; return; }
             using (var dialog = new Forms.FolderBrowserDialog {
@@ -296,6 +304,7 @@ namespace FrameShelf {
         }
 
         void Navigate(string next) {
+            if (next != page) SetSelectionMode(false);
             SaveLocation();
             page = next; library.SetPref("page", next); library.SetPref("viewer", "");
             RefreshGallery(library.Pref("anchor:" + page), false);
@@ -369,9 +378,15 @@ namespace FrameShelf {
             if (!ReferenceEquals(gallery.ItemsSource, result)) {
                 var selected = retainSelection ? new HashSet<string>(gallery.SelectedItems.Cast<Photo>().Select(p => p.Id)) : new HashSet<string>();
                 photos = result;
-                gallery.ItemsSource = photos;
-                if (selected.Count > 0)
-                    foreach (var photo in photos.Where(p => selected.Contains(p.Id))) gallery.SelectedItems.Add(photo);
+                restoringGallerySelection = true;
+                try {
+                    gallery.ItemsSource = photos;
+                    if (SelectionActive) {
+                        foreach (var photo in photos.Where(p => selected.Contains(p.Id))) gallery.SelectedItems.Add(photo);
+                    } else if (selected.Count > 0) {
+                        gallery.SelectedItem = photos.FirstOrDefault(p => selected.Contains(p.Id));
+                    }
+                } finally { restoringGallerySelection = false; }
             }
             UpdateGalleryCount();
             Find<StackPanel>("Empty").Visibility = photos.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -390,11 +405,41 @@ namespace FrameShelf {
             }));
         }
 
+        internal bool SelectionActive { get { return gallery.SelectionMode == SelectionMode.Multiple; } }
+
+        internal void SetSelectionMode(bool active) {
+            if (active == SelectionActive) return;
+            restoringGallerySelection = true;
+            try {
+                gallery.UnselectAll();
+                gallery.SelectionMode = active ? SelectionMode.Multiple : SelectionMode.Single;
+            } finally { restoringGallerySelection = false; }
+            var toggle = Find<Button>("SelectionToggle");
+            toggle.Content = active ? "完成" : "选择";
+            toggle.ToolTip = active ? "退出多选 (Esc)" : "多选图库中的图片";
+            toggle.Style = (Style)Application.Current.FindResource(active ? (object)"PrimaryButton" : typeof(Button));
+            AutomationProperties.SetName(toggle, active ? "完成选择" : "选择图片");
+            Find<StackPanel>("BatchActions").Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            UpdateGalleryCount();
+            if (active && IsActive) gallery.Focus();
+        }
+
+        List<Photo> SelectedGalleryPhotos() { return gallery.SelectedItems.Cast<Photo>().ToList(); }
+
         void UpdateGalleryCount() {
-            int selected = gallery.SelectedItems.Count;
-            Find<Button>("BatchMenu").IsEnabled = selected != 0;
+            int selected = SelectionActive ? gallery.SelectedItems.Count : 0;
+            bool available = selected > 0 && gallery.SelectedItems.Cast<Photo>().Any(p => !p.Missing);
+            bool removeFavorite = selected > 0 && gallery.SelectedItems.Cast<Photo>().All(p => p.Favorite);
+            var favorite = Find<Button>("BatchFavorite");
+            favorite.IsEnabled = selected > 0;
+            favorite.Content = removeFavorite ? "取消收藏" : "收藏";
+            favorite.ToolTip = removeFavorite ? "取消所选图片的收藏" : "收藏选中的图片";
+            AutomationProperties.SetName(favorite, removeFavorite ? "批量取消收藏" : "批量收藏");
+            Find<Button>("BatchMove").IsEnabled = available;
+            Find<Button>("BatchDelete").IsEnabled = available;
+            Find<Button>("SelectionToggle").IsEnabled = SelectionActive || photos.Count > 0;
             string count = photos.Count == pagePhotos.Count ? photos.Count.ToString() : photos.Count + " / " + pagePhotos.Count;
-            Find<TextBlock>("CountText").Text = count + " 张图片" + (selected > 0 ? " · 已选 " + selected + " 张" : "");
+            Find<TextBlock>("CountText").Text = count + " 张图片" + (SelectionActive ? " · 已选 " + selected + " 张" : "");
         }
     }
 }
