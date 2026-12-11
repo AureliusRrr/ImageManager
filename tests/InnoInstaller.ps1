@@ -1,9 +1,10 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$LegacyMsi)
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$LegacyMsi, [Parameter(Mandatory)][string]$FirstInno)
 $ErrorActionPreference = 'Stop'
 $Setup = (Resolve-Path -LiteralPath $Setup).Path
 $PreviousInno = (Resolve-Path -LiteralPath $PreviousInno).Path
 $LegacyMsi = (Resolve-Path -LiteralPath $LegacyMsi).Path
+$FirstInno = (Resolve-Path -LiteralPath $FirstInno).Path
 $key = 'HKCU:\Software\FrameShelf\Inno'
 $legacyKey = 'HKCU:\Software\FrameShelf\Install'
 $default = Join-Path $env:LOCALAPPDATA 'Programs\FrameShelf'
@@ -12,7 +13,7 @@ $existingGallery = Test-Path -LiteralPath $gallery
 $logDir = [IO.Directory]::CreateDirectory((Join-Path (Split-Path $PSScriptRoot) ('out\installer-tests\' + [guid]::NewGuid().ToString('N')))).FullName
 $alternate = Join-Path $env:RUNNER_TEMP ('FrameShelf Custom '+[guid]::NewGuid().ToString('N'))
 $marker = Join-Path $gallery ('install-test-'+[guid]::NewGuid().ToString('N')+'.txt')
-if ((Test-Path $key) -or (Test-Path $legacyKey) -or (Test-Path $default)) { throw 'Use a fresh Windows account.' }
+if ($existingGallery -or (Test-Path $key) -or (Test-Path $legacyKey) -or (Test-Path $default)) { throw 'Use a fresh Windows account.' }
 function Check($ok,[string]$description) { if (!$ok) { throw "Failed: $description" }; Write-Output "OK $description" }
 function Run($file,$arguments,[bool]$success=$true) {
     $p=Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
@@ -64,6 +65,90 @@ function CheckInstalledWebp($directory) {
         if (!$p.HasExited) {
             if (!$p.CloseMainWindow() -or !$p.WaitForExit(5000)) { $p.Kill(); $p.WaitForExit() }
         }
+    }
+}
+
+# Scope searches to the installed app's window, never to other desktop applications.
+function NamedElement($root, [string]$name) {
+    $condition = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::NameProperty,$name)
+    $root.FindFirst([Windows.Automation.TreeScope]::Descendants,$condition)
+}
+function WaitAutomation($process, [scriptblock]$find, [string]$description) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(25)
+    do {
+        $process.Refresh()
+        if ($process.HasExited) { throw "FrameShelf exited while waiting for $description" }
+        if ($process.MainWindowHandle -ne [IntPtr]::Zero) {
+            try {
+                $root = [Windows.Automation.AutomationElement]::FromHandle($process.MainWindowHandle)
+                $result = & $find $root
+                if ($result) { return $result }
+            } catch [Windows.Automation.ElementNotAvailableException] { }
+        }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Missing $description in the installed FrameShelf window"
+}
+function InvokeButton($element) {
+    $pattern = $element.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)
+    $pattern.Invoke()
+}
+function CheckFavorite($directory, $photo, [switch]$SetFavorite) {
+    $p = Start-Process -FilePath (Join-Path $directory 'FrameShelf.exe') -ArgumentList ('"' + $photo + '"') -PassThru
+    try {
+        if ($SetFavorite) {
+            $heart = WaitAutomation $p {
+                param($root)
+                $button = NamedElement $root '收藏 (F)'
+                if ($button -and $button.Current.IsEnabled) { $button }
+            } 'unselected Favorite button'
+            InvokeButton $heart
+        }
+        $null = WaitAutomation $p {
+            param($root)
+            $button = NamedElement $root '取消收藏 (F)'
+            if ($button -and $button.Current.IsEnabled) { $button }
+        } 'selected Favorite button'
+        if (!$SetFavorite) {
+            $back = WaitAutomation $p { param($root) NamedElement $root '返回图库' } 'return to gallery button'
+            InvokeButton $back
+            $favorites = WaitAutomation $p { param($root) NamedElement $root '我的收藏' } 'My Favorites button'
+            InvokeButton $favorites
+            $null = WaitAutomation $p {
+                param($root)
+                $grid = NamedElement $root '图片图库'
+                if ($grid) { NamedElement $grid ([IO.Path]::GetFileName($photo)) }
+            } 'the original PNG in My Favorites'
+            Write-Output 'OK skipped-version upgrade keeps the favorite heart and My Favorites membership'
+        }
+        if (!$p.CloseMainWindow() -or !$p.WaitForExit(10000) -or $p.ExitCode -ne 0) {
+            throw 'The installed app did not close normally after checking the favorite.'
+        }
+    } finally {
+        if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }
+    }
+}
+function CheckSkipUpgrade {
+    Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
+    $photo = Join-Path $logDir 'upgrade-favorite.png'
+    $bitmap = [Drawing.Bitmap]::new(37,19)
+    try {
+        $bitmap.SetPixel(4,4,[Drawing.Color]::CornflowerBlue)
+        $bitmap.Save($photo,[Drawing.Imaging.ImageFormat]::Png)
+    } finally { $bitmap.Dispose() }
+    $hash = (Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash
+
+    Run $FirstInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
+    try {
+        CheckInstall $alternate '1.1.9'
+        CheckFavorite $alternate $photo -SetFavorite
+        Check (Test-Path -LiteralPath (Join-Path $gallery 'library.sqlite')) 'old installed app wrote a real gallery database'
+        SilentSetup $Setup 'skip-upgrade-from-1.1.9'
+        CheckInstall $alternate '1.1.15'
+        CheckFavorite $alternate $photo
+        Check ((Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash -eq $hash) 'skipped-version upgrade preserves the original PNG byte-for-byte'
+    } finally {
+        if (Test-Path $key) { Uninstall $alternate 'uninstall-skip-upgrade' }
     }
 }
 
@@ -226,6 +311,7 @@ try {
         $k=Get-Item "HKCU:\Software\Classes\.$ext\OpenWithProgids" -ErrorAction SilentlyContinue
         Check (!$k -or $k.GetValueNames() -notcontains 'FrameShelf.Image') "uninstall clears Open With .$ext"
     }
+    CheckSkipUpgrade
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'upgrade and uninstall do not remove the library'
 } finally {
     if (Test-Path $key) {
