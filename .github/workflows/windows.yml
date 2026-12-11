@@ -85,20 +85,20 @@ jobs:
           Expand-Archive -LiteralPath $oldZip -DestinationPath $oldSource
           & (Join-Path $oldSource 'packaging\build-msi.ps1') -ReleaseVersion 1.1.8 -ReleaseDirectory $legacy
           $prior = Join-Path $env:RUNNER_TEMP 'frameshelf-prior-inno-source'
-          git archive -o "$prior.zip" 5293af5e18484caa6ec61b26821c4802b9c21dcf
+          git archive -o "$prior.zip" 3bcf3780e9b9a8b587d6dd7cce0e9ffe25ff0128
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath "$prior.zip" -DestinationPath $prior
-          & (Join-Path $prior 'packaging\build-inno.ps1') -ReleaseVersion 1.1.14 -ReleaseDirectory $upgrade
+          & (Join-Path $prior 'packaging\build-inno.ps1') -ReleaseVersion 1.1.15 -ReleaseDirectory $upgrade
           $first = Join-Path $env:RUNNER_TEMP 'frameshelf-first-inno-source'
           git archive -o "$first.zip" 9047e74e4e939d35e55c4734c2f0151bfae06156
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath "$first.zip" -DestinationPath $first
           & (Join-Path $first 'packaging\build-inno.ps1') -ReleaseVersion 1.1.9 -ReleaseDirectory (Join-Path $env:RUNNER_TEMP 'frameshelf-first-inno')
-          .\packaging\build-inno.ps1 -ReleaseVersion 1.1.15 -ReleaseDirectory $release
+          .\packaging\build-inno.ps1 -ReleaseVersion 1.1.16 -ReleaseDirectory $release
       - name: Verify the welcome wizard, custom path, upgrades, and uninstall
         run: |
-          $setup = Join-Path $env:RUNNER_TEMP 'frameshelf-release\FrameShelf-1.1.15-x64-Setup.exe'
-          $previous = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.14-x64-Setup.exe'
+          $setup = Join-Path $env:RUNNER_TEMP 'frameshelf-release\FrameShelf-1.1.16-x64-Setup.exe'
+          $previous = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.15-x64-Setup.exe'
           $legacy = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy\FrameShelf-1.1.8-x64.msi'
           $first = Join-Path $env:RUNNER_TEMP 'frameshelf-first-inno\FrameShelf-1.1.9-x64-Setup.exe'
           .\tests\InnoInstaller.ps1 -Setup $setup -PreviousInno $previous -LegacyMsi $legacy -FirstInno $first
@@ -107,7 +107,7 @@ jobs:
         with:
           name: FrameShelf-Installer-x64
           path: |
-            ${{ runner.temp }}/frameshelf-release/FrameShelf-1.1.15-x64-Setup.exe
+            ${{ runner.temp }}/frameshelf-release/FrameShelf-1.1.16-x64-Setup.exe
             ${{ runner.temp }}/frameshelf-release/frameshelf-version.txt
           if-no-files-found: error
       - name: Upload installer failure logs

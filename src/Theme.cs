@@ -40,6 +40,13 @@ namespace FrameShelf {
             }
         }
 
+        internal static void SetHeadingText(TextBlock title) {
+            // Large text favors smooth contours instead of RGB subpixel fringing.
+            title.FontFamily = new FontFamily("Segoe UI Variable Display, Microsoft YaHei UI, Segoe UI");
+            TextOptions.SetTextFormattingMode(title, TextFormattingMode.Ideal);
+            TextOptions.SetTextRenderingMode(title, TextRenderingMode.Grayscale);
+        }
+
         public static Brush Brush(string key) { return (Brush)Application.Current.FindResource(key); }
 
         public static void Apply(bool? dark = null, bool? highContrast = null) {

@@ -4,8 +4,14 @@ using System.Windows;
 
 namespace FrameShelf {
     internal static class Program {
+        internal static void ConfigureDpi() {
+            // This build invokes csc directly. Opt in regardless of automatic framework targeting defaults.
+            AppContext.SetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges", false);
+        }
+
         [STAThread]
         public static int Main(string[] args) {
+            ConfigureDpi();
             var app = new Application();
             try {
                 Theme.Apply();

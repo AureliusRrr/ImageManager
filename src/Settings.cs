@@ -55,6 +55,7 @@ namespace FrameShelf {
             back.Click += (s,e) => CloseSettings();
 
             var title = new TextBlock { Text = "设置", FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(7,0,0,16) };
+            Theme.SetHeadingText(title);
             DockPanel.SetDock(title, Dock.Top); sidebar.Children.Add(title);
 
             var nav = new ListBox { Name = "SettingsNav", Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = Brushes.Transparent };
@@ -81,6 +82,7 @@ namespace FrameShelf {
             }
 
             var header = new TextBlock { Name = "SettingsHeading", FontSize = 28, FontWeight = FontWeights.SemiBold };
+            Theme.SetHeadingText(header);
             var intro = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,5,0,22) };
             intro.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             var body = new ContentControl { Name = "SettingsBody", HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -150,8 +152,12 @@ namespace FrameShelf {
                 if (SettingsOpen || closing || restoring) return;
                 if (position < 0 && page == previousPage && selected != null &&
                     !selected.SetEquals(gallery.SelectedItems.OfType<Photo>().Select(photo => photo.Id))) {
-                    gallery.SelectedItems.Clear();
-                    foreach (var photo in photos.Where(photo => selected.Contains(photo.Id))) gallery.SelectedItems.Add(photo);
+                    if (SelectionActive) {
+                        gallery.UnselectAll();
+                        foreach (var photo in photos.Where(photo => selected.Contains(photo.Id))) gallery.SelectedItems.Add(photo);
+                    } else {
+                        gallery.SelectedItem = photos.FirstOrDefault(photo => selected.Contains(photo.Id));
+                    }
                 }
                 if (prior == null || !prior.IsVisible || !prior.IsEnabled || !prior.Focus()) {
                     if (position >= 0) stage.Focus();

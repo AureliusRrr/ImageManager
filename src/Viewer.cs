@@ -91,7 +91,7 @@ namespace FrameShelf {
 
         void PreviewImageDrop(object sender, DragEventArgs e) {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop, false)) return;
-            bool accepted = CanOpenImage && (e.AllowedEffects & DragDropEffects.Copy) != 0 && GetDropImage(e.Data) != null;
+            bool accepted = !exportingFiles && CanOpenImage && (e.AllowedEffects & DragDropEffects.Copy) != 0 && GetDropImage(e.Data) != null;
             ShowDropHint(accepted);
             e.Effects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
@@ -102,7 +102,7 @@ namespace FrameShelf {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop, false)) return;
             e.Effects = DragDropEffects.None;
             e.Handled = true;
-            if (!CanOpenImage || (e.AllowedEffects & DragDropEffects.Copy) == 0) return;
+            if (exportingFiles || !CanOpenImage || (e.AllowedEffects & DragDropEffects.Copy) == 0) return;
             if (OpenDroppedImage(e.Data)) e.Effects = DragDropEffects.Copy;
         }
 
@@ -275,7 +275,7 @@ namespace FrameShelf {
             var photo = Current;
             var imageName = Find<TextBlock>("ImageName");
             imageName.Text = photo.Name;
-            imageName.ToolTip = photo.FilePath;
+            imageName.ToolTip = photo.FilePath + "\n拖动文件名可将原图复制到其他窗口";
             originalPixelSize = new Size();
             UpdateViewerPosition();
             UpdateHeart();
@@ -353,14 +353,14 @@ namespace FrameShelf {
             Find<Button>("Next").IsEnabled = position < sequence.Count - 1;
         }
 
-        void RevealGalleryItem(object item) {
+        void RevealGalleryItem(object item, bool moveFocusOnly = false) {
             int index = gallery.Items.IndexOf(item);
             if (index < 0) return;
             var tiles = Descendant<Tiles>(gallery);
             if (tiles != null) tiles.RevealIndex(index);
             else gallery.ScrollIntoView(item);
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
-                if (position < 0 && Equals(gallery.SelectedItem, item) && gallery.IsKeyboardFocusWithin)
+                if (position < 0 && (moveFocusOnly ? SelectionActive : Equals(gallery.SelectedItem, item)) && gallery.IsKeyboardFocusWithin)
                     (gallery.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem)?.Focus();
             }));
         }
@@ -371,7 +371,8 @@ namespace FrameShelf {
             var tiles = Descendant<Tiles>(gallery);
             int columns = tiles?.ColumnCount ?? 1;
             int page = columns * (tiles?.VisibleRows ?? 1);
-            int currentIndex = gallery.SelectedIndex;
+            var focused = SelectionActive ? PhotoAt(Keyboard.FocusedElement as DependencyObject) : null;
+            int currentIndex = SelectionActive ? (focused == null ? -1 : gallery.Items.IndexOf(focused)) : gallery.SelectedIndex;
             int next = currentIndex >= 0 ? currentIndex : Math.Min(count - 1, tiles?.FirstIndex ?? 0);
             switch (key) {
                 case Key.Left: if (currentIndex >= 0) next--; break;
@@ -384,8 +385,12 @@ namespace FrameShelf {
                 case Key.End: next = count - 1; break;
                 default: return false;
             }
-            gallery.SelectedIndex = Math.Max(0, Math.Min(count - 1, next));
-            RevealGalleryItem(gallery.SelectedItem);
+            next = Math.Max(0, Math.Min(count - 1, next));
+            if (SelectionActive) RevealGalleryItem(gallery.Items[next], moveFocusOnly: true);
+            else {
+                gallery.SelectedIndex = next;
+                RevealGalleryItem(gallery.SelectedItem);
+            }
             return true;
         }
 
@@ -415,8 +420,20 @@ namespace FrameShelf {
             } else if (searchBox.IsKeyboardFocusWithin && e.Key == Key.Escape && searchBox.Text.Length > 0) {
                 searchBox.Clear();
                 ApplyGalleryQuery();
+            } else if (SelectionActive && e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None) {
+                SetSelectionMode(false);
+                Find<Button>("SelectionToggle").Focus();
+            } else if (SelectionActive && gallery.IsKeyboardFocusWithin && e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control) {
+                gallery.SelectAll();
             } else if (gallery.IsKeyboardFocusWithin && Keyboard.Modifiers == ModifierKeys.None && MoveGalleryByKey(e.Key)) {
                 // Follow the visual grid even if the destination row is not realized yet.
+            } else if (SelectionActive && gallery.IsKeyboardFocusWithin && Keyboard.Modifiers == ModifierKeys.None &&
+                (e.Key == Key.Enter || e.Key == Key.Space)) {
+                var focused = PhotoAt(Keyboard.FocusedElement as DependencyObject);
+                if (focused != null) {
+                    if (gallery.SelectedItems.Contains(focused)) gallery.SelectedItems.Remove(focused);
+                    else gallery.SelectedItems.Add(focused);
+                }
             } else if (gallery.IsKeyboardFocusWithin && e.Key == Key.Enter && gallery.SelectedItem is Photo image) {
                 OpenGalleryPhoto(image);
             } else if (gallery.IsKeyboardFocusWithin && (e.Key == Key.Apps || (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift))) {
