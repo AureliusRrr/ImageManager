@@ -46,7 +46,7 @@ if ($env:GITHUB_SHA -match '^[0-9a-fA-F]{40}$') { $information += '+g' + $env:GI
     '[assembly:System.Reflection.AssemblyProduct("FrameShelf")]'
     '[assembly:System.Reflection.AssemblyDescription("FrameShelf Image Library")]'
 ))
-& $Compiler /nologo /noconfig @startup /platform:x64 /codepage:65001 /optimize+ "/out:$target" @references "/win32manifest:$root\src\FrameShelf.manifest" "/win32icon:$root\src\branding\FrameShelf.ico" "/resource:$root\src\Theme.xaml,Theme.xaml" "/resource:$root\src\Shell.xaml,Shell.xaml" $versionFile @sources
+& $Compiler /nologo /noconfig @startup /platform:x64 /codepage:65001 /optimize+ "/out:$target" @references "/win32manifest:$root\src\FrameShelf.manifest" "/win32icon:$root\src\branding\FrameShelf-studio.ico" "/resource:$root\src\branding\FrameShelf-studio.ico,FrameShelf.ico" "/resource:$root\src\Theme.xaml,Theme.xaml" "/resource:$root\src\Shell.xaml,Shell.xaml" $versionFile @sources
 if ($LASTEXITCODE) { throw "Compilation failed ($LASTEXITCODE)." }
 if (!$SystemWebpOnly) {
     & (Join-Path $root 'native\webp\build.ps1') -Destination (Split-Path $target)

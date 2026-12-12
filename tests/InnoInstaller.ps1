@@ -196,14 +196,17 @@ public static class InnoControls {
         try {
             PatBlt(dc,0,0,16,16,0x00000042); // BLACKNESS on transparent pixels
             if (!DrawIconEx(dc,0,0,icon,16,16,0,IntPtr.Zero,3)) return false;
-            int blue=0, white=0;
+            // Sample the sky, mountain and graphite frame independently. Windows
+            // may downsample the higher-DPI version to a 16-pixel title bar.
+            int sky=0, mountain=0, frame=0;
             for (int y=0;y<16;y++) for (int x=0;x<16;x++) {
                 uint px=GetPixel(dc,x,y);
                 int r=(int)(px&255), g=(int)((px>>8)&255), b=(int)((px>>16)&255);
-                if (Math.Abs(r-40)<=8 && Math.Abs(g-89)<=8 && Math.Abs(b-184)<=8) blue++;
-                if (r>=240 && g>=240 && b>=240) white++;
+                if (x>=4 && x<12 && y>=5 && y<=7 && b>165 && b-r>55 && g>90) sky++;
+                if (x>=4 && x<11 && y>=9 && y<=11 && b>130 && b-r>75 && b-g>70) mountain++;
+                if ((x<=1 || x>=14 || y<=1 || y>=14) && r<90 && g<90 && b<105) frame++;
             }
-            return blue>=18 && white>=12;
+            return sky>=8 && mountain>=8 && frame>=68;
         } finally {
             SelectObject(dc,previous); DeleteObject(bitmap); DeleteDC(dc); ReleaseDC(IntPtr.Zero,screen);
         }
