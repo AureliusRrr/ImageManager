@@ -274,6 +274,20 @@ namespace FrameShelf {
             };
             Assert(GalleryQuery.Apply(numbered, "", GallerySort.Name, FileAvailability.All)
                 .SequenceEqual(new[] { numbered[2], numbered[1], numbered[0] }), "gallery sorts numbered file names as 1, 2, 10");
+            var city = new Photo { FilePath = @"D:\旅行\Tokyo Night 01.JPG" };
+            var other = new Photo { FilePath = @"D:\Tokyo Night\旅行 01.jpg.png" };
+            var split = new Photo { FilePath = @"D:\旅行\Tokyo 01 Night.jpg" };
+            var album = new List<Photo> { city, other, split };
+            Assert(GalleryQuery.Apply(album, "folder:旅行 NAME:\"tokyo night\" ext:.jpg 01", GallerySort.Newest, FileAvailability.All).Single() == city,
+                "scoped search combines phrases, extension and plain terms");
+            Assert(GalleryQuery.Apply(album, "name:旅行 folder:\"Tokyo Night\" ext:png", GallerySort.Newest, FileAvailability.All).Single() == other,
+                "file and folder terms search separate parts of the path");
+            Assert(GalleryQuery.Apply(album, "ext:jpg", GallerySort.Newest, FileAvailability.All).SequenceEqual(new[] { city, split }),
+                "extension matches only the final suffix");
+            Assert(GalleryQuery.Apply(album, "\"Tokyo Night", GallerySort.Newest, FileAvailability.All).SequenceEqual(new[] { city, other }),
+                "typing an unfinished phrase keeps contiguous matches");
+            Assert(GalleryQuery.Apply(album, @"""D:\旅行\Tokyo Night 01.JPG""", GallerySort.Newest, FileAvailability.All).Single() == city,
+                "quoted Windows paths retain the drive letter");
             var photos = new List<Photo> { newest, portrait, oldest };
             Assert(GalleryQuery.Apply(photos, "  .jpg  旅行\t", GallerySort.Name, FileAvailability.All).SequenceEqual(new[] { portrait, newest }),
                 "gallery search combines folder and file terms independently of case and sorts by name");
@@ -757,6 +771,10 @@ namespace FrameShelf {
             await WaitFor(() => gallery.Items.Count == unfiltered, "gallery clears the return-test filter");
             int total = gallery.Items.Count;
             var search = (TextBox)shell.FindName("SearchBox");
+            search.Text = "folder:pictures ext:png name:sample";
+            await WaitFor(() => gallery.Items.Count == 1 && ((Photo)gallery.Items[0]).Name == "sample.png", "scoped search updates the gallery");
+            search.Text = "name:sample ext:jpg";
+            await WaitFor(() => gallery.Items.Count == 0, "nonmatching extension clears results");
             search.Text = "pictures SAMPLE.PNG";
             await WaitFor(() => gallery.Items.Count == 1 && ((Photo)gallery.Items[0]).Name == "sample.png", "gallery search matches folder and file name");
             gallery.SelectedIndex = 0;
@@ -1123,7 +1141,9 @@ namespace FrameShelf {
                     searchHint.FlowDirection, new Typeface(searchHint.FontFamily, searchHint.FontStyle, searchHint.FontWeight, searchHint.FontStretch),
                     searchHint.FontSize, searchHint.Foreground, VisualTreeHelper.GetDpi(searchHint).PixelsPerDip).Width;
                 Assert(searchHint.ActualWidth + 1 >= hintWidth, "the compact search hint fits its actual text");
-                Assert((string)searchBox.ToolTip == "搜索文件名或路径 (Ctrl+F)", "the compact toolbar still exposes scope and shortcut");
+                var tip = (string)searchBox.ToolTip;
+                Assert(tip.StartsWith("搜索文件名或路径 (Ctrl+F)", StringComparison.Ordinal) &&
+                    tip.Contains("folder:旅行 name:\"Tokyo Night\" ext:jpg"), "compact search explains scope, shortcut and query syntax");
                 Assert(gallery.ActualHeight > 250, "compact layout preserves room for photos");
                 await Capture(w, "gallery-compact");
             } finally {
