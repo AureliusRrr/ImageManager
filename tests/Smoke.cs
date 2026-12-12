@@ -19,6 +19,10 @@ namespace FrameShelf {
             string demo = Path.GetFullPath(args[1]);
             Directory.CreateDirectory(output);
             string fixtures = Directory.CreateDirectory(Path.Combine(output, "pictures")).FullName;
+            if (args.Length == 3 && args[2] == "--measure-siblings") {
+                MeasureSiblings(output);
+                return 0;
+            }
             if (args.Length == 3 && args[2] == "--measure-thumbnails") {
                 MeasureThumbnails(output, demo).GetAwaiter().GetResult();
                 return 0;
@@ -30,6 +34,7 @@ namespace FrameShelf {
             CheckGalleryQuery();
             CheckWatchPaths(output, demo);
             CheckBatchScan(output);
+            CheckSiblings(output);
             CheckDuplicates(output);
             if(args.Length == 3 && args[2] == "--data-only"){
                 File.Copy(Path.Combine(demo,"study-1.jpg"),Path.Combine(fixtures,"样本-1.jpg"));
@@ -308,6 +313,57 @@ namespace FrameShelf {
                 try { DuplicateSearch.Run(originals, new System.Threading.CancellationToken(true)); }
                 catch (OperationCanceledException) { canceled = true; }
                 Assert(canceled && lib.List("recent").Count == originals.Count, "a canceled comparison leaves library records intact");
+            }
+        }
+
+        static void CheckSiblings(string output) {
+            string folder = Directory.CreateDirectory(Path.Combine(output, "preview-目录")).FullName;
+            var token = System.Threading.CancellationToken.None;
+            var paths = Enumerable.Range(0, 140).Select(i => Path.Combine(folder, "it's-" + i + ".png")).ToArray();
+            byte[] image = Convert.FromBase64String(WorkflowPng);
+            foreach (var path in paths) File.WriteAllBytes(path, image);
+            File.WriteAllText(Path.Combine(folder, "skip.txt"), "ignored");
+            using (var lib = new Library(Path.Combine(output, "preview-index"))) {
+                var first = lib.PreviewFile(paths[10]);
+                var favorite = lib.SetFavorite(lib.PreviewFile(paths[139]), true);
+                var old = lib.SetFavorite(lib.PreviewFile(paths[2]), true);
+                File.Move(paths[2], paths[2] + ".bak");
+                File.Copy(paths[2] + ".bak", paths[2]);
+                long before = lib.Revision;
+                var items = lib.PreviewSiblings(first, token);
+                Assert(items.Select(p => p.FilePath).SequenceEqual(paths) && ReferenceEquals(first, items[10]),
+                    "multiple preview batches retain natural order, ignore non-images and keep the active photo");
+                Assert(items[139].Favorite && items[139].Id == favorite.Id && items[2].Id == null && !items[2].Favorite,
+                    "preview batches preserve indexed favorites but never transfer them to replacement files");
+                Assert(items[1].Size == image.Length && items[1].Stamp == File.GetLastWriteTimeUtc(paths[1]).Ticks &&
+                    lib.Revision == before && lib.List("recent").Count == 2 && lib.ById(old.Id).Favorite,
+                    "preview metadata is accurate and opening neighbors never imports them");
+                bool canceled = false;
+                try { lib.PreviewSiblings(first, new System.Threading.CancellationToken(true)); }
+                catch (OperationCanceledException) { canceled = true; }
+                Assert(canceled, "navigating away cancels sibling enumeration");
+            }
+        }
+
+        static void MeasureSiblings(string output) {
+            string folder = Directory.CreateDirectory(Path.Combine(output, "preview-benchmark")).FullName;
+            var token = System.Threading.CancellationToken.None;
+            byte[] image = Convert.FromBase64String(WorkflowPng);
+            for (int i = 0; i < 2000; i++) File.WriteAllBytes(Path.Combine(folder, i + ".png"), image);
+            using (var lib = new Library(Path.Combine(output, "preview-benchmark-index"))) {
+                var first = lib.PreviewFile(Path.Combine(folder, "0.png"));
+                for (int pass = 0; pass < 10; pass++) {
+                    bool baseline = pass % 2 == 0;
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    var photos = baseline ? Directory.EnumerateFiles(folder).Where(Library.Supported)
+                        .OrderBy(Path.GetFileName, FileNameOrder.Logical).ThenBy(p => p, StringComparer.Ordinal)
+                        .Select(p => p == first.FilePath ? first : lib.PreviewFile(p)).ToList()
+                        : lib.PreviewSiblings(first, token);
+                    timer.Stop();
+                    Assert(photos.Count == 2000 && photos[10].Name == "10.png", "complete ordered filmstrip");
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"siblings {(baseline ? "individual" : "batch")} {pass / 2}: wall={timer.Elapsed.TotalMilliseconds:F1} ms"));
+                }
             }
         }
 

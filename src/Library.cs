@@ -31,7 +31,9 @@ namespace FrameShelf {
             return (DuplicateGroup > 0 ? "第 " + DuplicateGroup + " 组  ·  " : "") + type + "  ·  " + size;
         } }
         public static Photo Temporary(string path) {
-            var f=new FileInfo(path);
+            return Temporary(new FileInfo(path));
+        }
+        internal static Photo Temporary(FileInfo f) {
             return new Photo {FilePath=f.FullName,Stamp=f.LastWriteTimeUtc.Ticks,Size=f.Exists?f.Length:0,Missing=!f.Exists};
         }
     }
@@ -165,6 +167,45 @@ namespace FrameShelf {
             var p=ByPath(path);
             return p!=null && !p.Missing && IsSameFile(p) ? p : Photo.Temporary(path);
         }
+        internal List<Photo> PreviewSiblings(Photo first, CancellationToken token) {
+            // DirectoryInfo supplies metadata for unindexed files without opening each path again.
+            var folder = new DirectoryInfo(Path.GetDirectoryName(first.FilePath));
+            var items = new List<Photo> { first };
+            const int batchSize = 128;
+            var batch = new List<FileInfo>(batchSize);
+            foreach (var file in folder.EnumerateFiles()) {
+                token.ThrowIfCancellationRequested();
+                if (!Supported(file.Name) || string.Equals(file.FullName, first.FilePath, StringComparison.OrdinalIgnoreCase)) continue;
+                batch.Add(file);
+                if (batch.Count == batchSize) {
+                    AppendPreviews(batch, items, token);
+                    batch.Clear();
+                }
+            }
+            if (batch.Count > 0) AppendPreviews(batch, items, token);
+            token.ThrowIfCancellationRequested();
+            return items.OrderBy(p => p.Name, FileNameOrder.Logical).ThenBy(p => p.FilePath, StringComparer.Ordinal).ToList();
+        }
+
+        void AppendPreviews(List<FileInfo> files, List<Photo> items, CancellationToken token) {
+            var paths = files.Select(f => f.FullName).ToArray();
+            var parameters = string.Join(",", Enumerable.Repeat("?", paths.Length));
+            var sql = "SELECT " + Columns + " FROM photos p WHERE p.missing=0 AND p.path IN (" + parameters + ")";
+            var indexed = new Dictionary<string, Photo>(StringComparer.OrdinalIgnoreCase);
+            lock (gate) {
+                foreach (var row in db.Run(sql, paths)) indexed[row[1]] = Row(row);
+            }
+            foreach (var file in files) {
+                token.ThrowIfCancellationRequested();
+                try {
+                    Photo photo;
+                    items.Add(indexed.TryGetValue(file.FullName, out photo) && IsSameFile(photo)
+                        ? photo : Photo.Temporary(file));
+                } catch (IOException) { }
+                  catch (UnauthorizedAccessException) { }
+            }
+        }
+
         public static bool Supported(string path){string ext=Path.GetExtension(path).ToLowerInvariant();return ext==".png"||ext==".jpg"||ext==".jpeg"||ext==".webp";}
         [StructLayout(LayoutKind.Sequential)] struct FileInfoNative{public uint attributes; public System.Runtime.InteropServices.ComTypes.FILETIME creation,access,write; public uint volume,highSize,lowSize,links,highId,lowId;}
         [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle file,out FileInfoNative info);
