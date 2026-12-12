@@ -38,6 +38,7 @@ namespace FrameShelf {
                         if (closing || batchActive || restoring || loadingFavorite || scanTask != null) return;
                         if (version != seenExternalRevision) {
                             RefreshAfterFiles();
+                            UpdateWatches();
                             seenExternalRevision = version;
                         }
                     } catch (IOException error) {
@@ -56,13 +57,8 @@ namespace FrameShelf {
             watchers.Clear();
         }
         void UpdateWatches() {
-            var paths = new Dictionary<string,bool>(StringComparer.OrdinalIgnoreCase);
-            var roots = library.Roots();
-            foreach (string root in roots) paths[root] = true;
-            foreach (var p in library.List("recent")) {
-                string dir = Path.GetDirectoryName(p.FilePath);
-                if (!roots.Any(r => p.FilePath.StartsWith(r.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))) paths[dir] = false;
-            }
+            // Reconcile actual watchers even on a cache hit: a directory may have returned.
+            var paths = library.WatchPaths();
             foreach (string dir in watchers.Keys.ToArray()) {
                 bool recursive;
                 if (paths.TryGetValue(dir,out recursive) && watchers[dir].IncludeSubdirectories == recursive &&
@@ -95,7 +91,7 @@ namespace FrameShelf {
             RefreshGallery(CurrentAnchor());
             var old = Current;
             if (old == null) return;
-            var indexed = library.List("recent").ToDictionary(p=>p.Id);
+            var indexed = (page == Recent ? pagePhotos : library.List(Recent)).ToDictionary(p => p.Id);
             bool changed = false, reloadCurrent = false, refreshHeart = false;
             for (int i=0;i<sequence.Count;i++) {
                 var item = sequence[i];

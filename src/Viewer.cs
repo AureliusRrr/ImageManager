@@ -212,11 +212,11 @@ namespace FrameShelf {
             Theme.ApplyFrame(this);
             external = false;
             if (!wasExternal) library.SetPref("viewer", "");
-            RefreshGallery(CurrentAnchor());
+            if (displayedRevision != library.GalleryRevision) RefreshGallery(CurrentAnchor());
             var item = photos.FirstOrDefault(p => p.Id == target.Id);
             if (!wasExternal && item != null) {
                 gallery.SelectedItem = item;
-                // RefreshGallery schedules its scroll anchor first; reveal the viewed image afterwards.
+                // If the library changed, let the refreshed grid restore its anchor before revealing the photo.
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
                     if (position < 0 && Equals(gallery.SelectedItem, item)) RevealGalleryItem(item);
                 }));
@@ -357,10 +357,12 @@ namespace FrameShelf {
             int index = gallery.Items.IndexOf(item);
             if (index < 0) return;
             var tiles = Descendant<Tiles>(gallery);
+            // A pending refresh must not scroll back over a newer keyboard navigation.
+            int scrollVersion = ++galleryScrollVersion;
             if (tiles != null) tiles.RevealIndex(index);
             else gallery.ScrollIntoView(item);
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
-                if (position < 0 && (moveFocusOnly ? SelectionActive : Equals(gallery.SelectedItem, item)) && gallery.IsKeyboardFocusWithin)
+                if (scrollVersion == galleryScrollVersion && position < 0 && (moveFocusOnly ? SelectionActive : Equals(gallery.SelectedItem, item)) && gallery.IsKeyboardFocusWithin)
                     (gallery.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem)?.Focus();
             }));
         }

@@ -28,6 +28,7 @@ namespace FrameShelf {
                 return 0;
             }
             CheckGalleryQuery();
+            CheckWatchPaths(output, demo);
             if(args.Length == 3 && args[2] == "--data-only"){
                 File.Copy(Path.Combine(demo,"study-1.jpg"),Path.Combine(fixtures,"样本-1.jpg"));
                 CheckUpgradeAndRecovery(output,fixtures);
@@ -264,6 +265,41 @@ namespace FrameShelf {
                     Assert(!retry && lib.Revision == revision, "unchanged scan neither writes nor schedules retries");
                     Console.WriteLine(FormattableString.Invariant(
                         $"idle-scan {(baseline ? "baseline" : "candidate")} {i / 2}: {count} files, wall={clock.Elapsed.TotalMilliseconds:F1} ms, cpu={used.TotalMilliseconds:F1} ms"));
+                }
+            }
+        }
+
+        static void CheckWatchPaths(string output, string demo) {
+            string home = Path.Combine(output, "watch-library");
+            string root = Directory.CreateDirectory(Path.Combine(output, "watch-root")).FullName;
+            string nested = Directory.CreateDirectory(Path.Combine(root, "nested")).FullName;
+            string outside = Directory.CreateDirectory(root + "-other").FullName;
+            string source = Path.Combine(demo, "study-1.jpg");
+            string inside = Path.Combine(nested, "inside.jpg");
+            string external = Path.Combine(outside, "outside.jpg");
+            File.Copy(source, inside);
+            File.Copy(source, external);
+            using (var lib = new Library(home)) {
+                lib.AddRoot(root);
+                lib.Track(inside);
+                var initial = lib.WatchPaths();
+                Assert(initial.Count == 1 && initial[root], "a recursive watcher covers all nested pictures");
+                long before = lib.Revision;
+                lib.SetPref("viewer", "test-id");
+                Assert(lib.Revision != before && ReferenceEquals(initial, lib.WatchPaths()),
+                    "viewing preferences still trigger backups without rebuilding watch paths");
+                lib.Track(external);
+                var expanded = lib.WatchPaths();
+                Assert(expanded.Count == 2 && !expanded[outside], "a sibling with a common prefix needs its own nonrecursive watcher");
+                File.Delete(external);
+                lib.Scan(System.Threading.CancellationToken.None);
+                Assert(lib.ByPath(external).Missing && !lib.WatchPaths()[outside], "missing external pictures keep a watcher");
+                using (var other = new Library(home)) {
+                    other.RemoveRoot(root);
+                    var reduced = lib.WatchPaths();
+                    Assert(!reduced.ContainsKey(root) && !reduced[nested], "another connection changing roots invalidates the watch list");
+                    other.ForgetMissing(other.ByPath(external).Id);
+                    Assert(!lib.WatchPaths().ContainsKey(outside), "removing a directory's last record releases its watch");
                 }
             }
         }
@@ -843,9 +879,16 @@ namespace FrameShelf {
             gallery.SelectedIndex = 0;
             var full = (Image)shell.FindName("FullImage");
             Press(gallery, Key.Enter);
+
             await WaitFor(() => full.Source != null, "search result opens in the viewer");
             Assert(((ListBox)shell.FindName("Film")).Items.Count == 1, "viewer follows the filtered gallery sequence");
             Press(gallery, Key.Escape);
+            // The previous selection test edited favorites directly. The first close can legitimately refresh.
+            var filteredSource = gallery.ItemsSource;
+            Press(gallery, Key.Enter);
+            await WaitFor(() => full.Source != null, "reopen the selected search result");
+            Press(gallery, Key.Escape);
+            Assert(ReferenceEquals(filteredSource, gallery.ItemsSource), "returning from an unchanged viewer reuses the filtered grid");
             Click((Button)shell.FindName("ClearSearch"));
             await WaitFor(() => gallery.Items.Count == total, "clearing search restores the view");
             var density = (ComboBox)shell.FindName("Density");

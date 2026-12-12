@@ -33,11 +33,19 @@ namespace FrameShelf {
         readonly FileTransactionLock fileLock;
         readonly object gate = new object();
         public readonly string Home;
-        long revision;
+        long revision, galleryRevision;
+        long watchRevision;
+        IReadOnlyDictionary<string, bool> watchPaths;
         long DataVersion() { return long.Parse(db.Run("PRAGMA data_version")[0][0]); }
         public long Revision {get {lock(gate)return Interlocked.Read(ref revision)+DataVersion();}}
         internal long ExternalRevision { get { lock (gate) return DataVersion(); } }
-        void Changed(){Interlocked.Increment(ref revision);}
+        // Local preferences belong in backups but do not change the visible photo list.
+        // A different connection might have edited any table, so keep checking data_version.
+        internal long GalleryRevision { get { lock (gate) return galleryRevision + DataVersion(); } }
+        void Changed(bool gallery = true) {
+            Interlocked.Increment(ref revision);
+            if (gallery) galleryRevision++;
+        }
         const string Columns="p.id,p.path,p.favorite,p.missing,p.stamp,p.size,p.added,p.identity";
         public Library(string home) {
             Home=home; Directory.CreateDirectory(home);
@@ -90,7 +98,30 @@ namespace FrameShelf {
         } }
         public Photo ById(string id){lock(gate){return db.Run("SELECT "+Columns+" FROM photos p WHERE id=?",id).Select(Row).FirstOrDefault();}}
         public string Pref(string key,string fallback=""){lock(gate){var r=db.Run("SELECT value FROM prefs WHERE key=?",key);return r.Count==0?fallback:r[0][0];}}
-        public void SetPref(string key,string value){lock(gate){if(Pref(key)==value)return;db.Run("INSERT OR REPLACE INTO prefs VALUES(?,?)",key,value);Changed();}}
+        public void SetPref(string key,string value){lock(gate){if(Pref(key)==value)return;db.Run("INSERT OR REPLACE INTO prefs VALUES(?,?)",key,value);Changed(gallery: false);}}
+        internal IReadOnlyDictionary<string, bool> WatchPaths() {
+            lock (gate) {
+                long version = GalleryRevision;
+                if (watchPaths != null && watchRevision == version) return watchPaths;
+                var paths = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                var roots = Roots();
+                foreach (string root in roots) paths[root] = true;
+                var prefixes = roots.Select(root => root.TrimEnd('\\') + "\\").ToArray();
+                // Include missing files so a returning original outside the scan roots is noticed.
+                foreach (var row in db.Run("SELECT path FROM photos")) {
+                    string file = row[0];
+                    bool covered = false;
+                    foreach (string prefix in prefixes) {
+                        if (file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { covered = true; break; }
+                    }
+                    if (!covered) paths[Path.GetDirectoryName(file)] = false;
+                }
+                watchRevision = version;
+                watchPaths = paths;
+                return paths;
+            }
+        }
+
         public List<string> Roots(){lock(gate){return db.Run("SELECT path FROM roots ORDER BY path").Select(r=>r[0]).ToList();}}
         public void AddRoot(string path){lock(gate){db.Run("INSERT OR IGNORE INTO roots VALUES(?)",Path.GetFullPath(path));Changed();}}
         public void RemoveRoot(string path){lock(gate){db.Run("DELETE FROM roots WHERE path=?",path);Changed();}}
@@ -359,7 +390,7 @@ namespace FrameShelf {
             }
             db.Run("DELETE FROM pending WHERE id=?",r[0]);
         }
-        public void RememberTarget(string path){lock(gate){db.Run("INSERT OR REPLACE INTO recent VALUES(?,?)",path,DateTime.UtcNow.Ticks);Changed();}}
+        public void RememberTarget(string path){lock(gate){db.Run("INSERT OR REPLACE INTO recent VALUES(?,?)",path,DateTime.UtcNow.Ticks);Changed(gallery: false);}}
         public List<string> Targets(){lock(gate){return db.Run("SELECT path FROM recent ORDER BY used DESC LIMIT 5").Select(r=>r[0]).ToList();}}
         public bool HasBackupContent { get { lock(gate) {
             return db.Run("SELECT EXISTS(SELECT 1 FROM photos) OR EXISTS(SELECT 1 FROM albums) OR EXISTS(SELECT 1 FROM roots)")[0][0]=="1";

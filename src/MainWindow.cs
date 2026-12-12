@@ -37,6 +37,7 @@ namespace FrameShelf {
         readonly Func<string> pickImage;
         Task<bool> scanTask;
         long displayedRevision;
+        int galleryScrollVersion;
         string page;
         List<Photo> pagePhotos = new List<Photo>();
         List<Photo> photos = new List<Photo>();
@@ -206,6 +207,7 @@ namespace FrameShelf {
         }
 
         async void OnLoaded(object sender, RoutedEventArgs e) {
+            seenExternalRevision = library.ExternalRevision;
             if (string.IsNullOrEmpty(launchFile)) RestoreLocation();
             else {
                 RefreshGallery(library.Pref("anchor:" + page), false);
@@ -240,7 +242,7 @@ namespace FrameShelf {
                     if (retry) nextSweep = DateTime.UtcNow.AddSeconds(2);
                     if (closing) return;
                     if (loadingFavorite) SignalScan();
-                    else if (displayedRevision != library.Revision) RefreshAfterFiles();
+                    else if (displayedRevision != library.GalleryRevision) RefreshAfterFiles();
                     UpdateWatches();
                 } catch (OperationCanceledException) { }
                 catch (Exception error) {
@@ -318,7 +320,7 @@ namespace FrameShelf {
             var albums = library.Albums();
             var album = albums.FirstOrDefault(a => a[0] == page);
             if (page != Recent && page != Favorites && album == null) page = Recent;
-            displayedRevision = library.Revision;
+            displayedRevision = library.GalleryRevision;
             pagePhotos = library.List(page);
             ApplyGalleryQuery(anchor, retainSelection);
             Find<TextBlock>("TitleText").Text = album != null ? album[1] : page == Favorites ? "我的收藏" : "最近添加";
@@ -402,9 +404,9 @@ namespace FrameShelf {
                 : page == Favorites ? "在大图中点爱心，或右键收藏缩略图。" : "在缩略图的右键菜单中，可以把图片加入收藏夹。";
 
             var index = photos.FindIndex(p => p.Id == anchor);
-            var latest = photos;
+            int scrollVersion = ++galleryScrollVersion;
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
-                if (latest != photos) return;
+                if (scrollVersion != galleryScrollVersion) return;
                 Descendant<Tiles>(gallery)?.AlignIndex(Math.Max(0, index));
             }));
         }
