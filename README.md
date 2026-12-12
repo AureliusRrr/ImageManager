@@ -40,4 +40,4 @@ $fixtures = Join-Path $env:TEMP ([Guid]::NewGuid().ToString('N'))
 
 构建会下载并校验固定版本的 libwebp 源码。只依赖系统解码器的开发构建可传入 `-SystemWebpOnly`，但不能保证支持 WebP。安装包的构建步骤见 [安装包打包说明](packaging/README.md)。
 
-可额外运行冒烟程序并追加 `--measure-idle-scan`（使用新的临时目录），比较一万张合成图片的重复扫描耗时与 CPU 时间。GitHub Actions 手动运行也可勾选该基准。
+追加 `--measure-thumbnails` 可用内置样图比较重复获取缩略图的耗时。测试仅计入加载时间，不包含界面渲染。每个窗口最多保留 192 张缩略图，按估算像素数据量限制在 32 MiB 内。追加 `--measure-idle-scan`（使用新的临时目录），比较一万张合成图片的重复扫描耗时与 CPU 时间。GitHub Actions 手动运行也可勾选该基准。

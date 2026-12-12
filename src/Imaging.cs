@@ -152,18 +152,43 @@ namespace FrameShelf {
         }
     }
     public sealed class Thumb : Image {
-        internal static readonly DependencyProperty CacheRootProperty = DependencyProperty.RegisterAttached(
-            "CacheRoot", typeof(string), typeof(Thumb), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
+        internal static readonly DependencyProperty ThumbnailCacheProperty = DependencyProperty.RegisterAttached(
+            "ThumbnailCache", typeof(ThumbnailCache), typeof(Thumb),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
 
         CancellationTokenSource loading;
-        public Thumb(){Loaded+=(s,e)=>Load();DataContextChanged+=(s,e)=>Load();Unloaded+=(s,e)=>Stop();}
-        void Stop(){if(loading!=null){loading.Cancel();loading=null;}Source=null;ClearValue(ToolTipProperty);}
-        async void Load(){
-            Stop();Photo p=DataContext as Photo;if(!IsLoaded||p==null)return;
-            var cancel=new CancellationTokenSource();loading=cancel;
-            try{var image=await Imaging.LoadThumbnail(p,(string)GetValue(CacheRootProperty),cancel.Token);if(!cancel.IsCancellationRequested)Source=image;}
-            catch(OperationCanceledException){}catch(Exception){if(!cancel.IsCancellationRequested)ToolTip="预览不可用 · "+p.Name;}
-            finally{if(loading==cancel)loading=null;cancel.Dispose();}
+        public Thumb() {
+            Loaded += (s, e) => Load();
+            DataContextChanged += (s, e) => Load();
+            Unloaded += (s, e) => Stop();
+        }
+
+        void Stop() {
+            loading?.Cancel();
+            loading = null;
+            Source = null;
+            ClearValue(ToolTipProperty);
+        }
+
+        async void Load() {
+            Stop();
+            var photo = DataContext as Photo;
+            if (!IsLoaded || photo == null) return;
+            var cancel = new CancellationTokenSource();
+            loading = cancel;
+            try {
+                var cache = (ThumbnailCache)GetValue(ThumbnailCacheProperty);
+                var image = cache == null ? await Imaging.LoadThumbnail(photo, null, cancel.Token)
+                    : await cache.Load(photo, cancel.Token);
+                if (!cancel.IsCancellationRequested) Source = image;
+            } catch (OperationCanceledException) { }
+            catch (Exception) {
+                if (!cancel.IsCancellationRequested) ToolTip = "预览不可用 · " + photo.Name;
+            }
+            finally {
+                if (loading == cancel) loading = null;
+                cancel.Dispose();
+            }
         }
     }
 }

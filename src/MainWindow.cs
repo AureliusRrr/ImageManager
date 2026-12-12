@@ -53,7 +53,7 @@ namespace FrameShelf {
             this.defaultBackupFolder = defaultBackupFolder;
             page = library.Pref("page", Recent);
             ApplyAppearance();
-            SetValue(Thumb.CacheRootProperty, Path.Combine(library.Home, "thumbs"));
+            ResetThumbnailCache();
             Title = "帧集 · FrameShelf"; Width = 1210; Height = 790; MinWidth = 680; MinHeight = 490;
             SetResourceReference(BackgroundProperty, "Base");
             UseLayoutRounding = true;
@@ -215,6 +215,10 @@ namespace FrameShelf {
             StartBackups();
 
             await Scan();
+        }
+
+        void ResetThumbnailCache() {
+            SetValue(Thumb.ThumbnailCacheProperty, new ThumbnailCache(Path.Combine(library.Home, "thumbs")));
         }
 
         void RestoreLocation() {

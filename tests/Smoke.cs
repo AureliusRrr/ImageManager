@@ -19,6 +19,10 @@ namespace FrameShelf {
             string demo = Path.GetFullPath(args[1]);
             Directory.CreateDirectory(output);
             string fixtures = Directory.CreateDirectory(Path.Combine(output, "pictures")).FullName;
+            if (args.Length == 3 && args[2] == "--measure-thumbnails") {
+                MeasureThumbnails(output, demo).GetAwaiter().GetResult();
+                return 0;
+            }
             if (args.Length == 3 && args[2] == "--measure-idle-scan") {
                 MeasureIdleScans(output);
                 return 0;
@@ -43,6 +47,7 @@ namespace FrameShelf {
             CheckThumbnailDimensions(output);
             CheckJpegOrientation(output);
             CheckThumbnailCache(output);
+            CheckMemoryThumbnails(output).GetAwaiter().GetResult();
             CheckFavoritePreservesWorkflow(output);
             bool checkWebp = args.Length != 3 || args[2] != "--without-webp";
             if (checkWebp) {
@@ -342,6 +347,64 @@ namespace FrameShelf {
                 }
                 Assert(original.SequenceEqual(Sha256(path)), "EXIF display leaves the original JPEG untouched");
             }
+        }
+
+        static async Task MeasureThumbnails(string output, string demo) {
+            var token = System.Threading.CancellationToken.None;
+            var root = Path.Combine(output, "thumbs");
+            var cache = new ThumbnailCache(root);
+            var photos = Directory.GetFiles(demo, "*.jpg").Select(Photo.Temporary).ToArray();
+            Assert(photos.Length > 0, "thumbnail benchmark has sample files");
+            foreach (var photo in photos) {
+                photo.Id = Guid.NewGuid().ToString("N");
+                await cache.Load(photo, token);
+                await Imaging.LoadThumbnail(photo, root, token);
+            }
+            // Compare repeat visits with a warm disk cache, excluding the initial decode and writes.
+            for (int pass = 0; pass < 10; pass++) {
+                bool memory = pass % 2 != 0;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                for (int repeat = 0; repeat < 20; repeat++) {
+                    foreach (var photo in photos) {
+                        var bitmap = memory ? await cache.Load(photo, token) : await Imaging.LoadThumbnail(photo, root, token);
+                        if (bitmap == null) throw new InvalidOperationException("Missing thumbnail");
+                    }
+                }
+                clock.Stop();
+                Console.WriteLine(FormattableString.Invariant(
+                    $"thumbnails {(memory ? "memory" : "disk")} {pass / 2}: {photos.Length * 20} loads, wall={clock.Elapsed.TotalMilliseconds:F3} ms"));
+            }
+        }
+
+        static async Task CheckMemoryThumbnails(string output) {
+            string root = Path.Combine(output, "memory-thumbnails");
+            var token = System.Threading.CancellationToken.None;
+            var photos = Enumerable.Range(0, 3).Select(i => {
+                var photo = Photo.Temporary(Path.Combine(output, "portrait.png"));
+                photo.Id = Guid.NewGuid().ToString("N");
+                return photo;
+            }).ToArray();
+            var cache = new ThumbnailCache(root, 2 * 20 * 320 * 4);
+            var first = await cache.Load(photos[0], token);
+            var second = await cache.Load(photos[1], token);
+            photos[0].Favorite = true;
+            Assert(ReferenceEquals(first, await cache.Load(photos[0], token)), "favorite changes reuse decoded thumbnails");
+            await cache.Load(photos[2], token);
+            Assert(ReferenceEquals(first, await cache.Load(photos[0], token)), "recent thumbnail survives cache pressure");
+            Assert(!ReferenceEquals(second, await cache.Load(photos[1], token)), "least recently used thumbnail is evicted");
+            photos[0].Stamp++;
+            var updated = await cache.Load(photos[0], token);
+            Assert(!ReferenceEquals(first, updated), "new file version invalidates decoded thumbnail");
+            bool canceled = false;
+            try { await cache.Load(photos[0], new System.Threading.CancellationToken(true)); }
+            catch (OperationCanceledException) { canceled = true; }
+            Assert(canceled, "cancellation wins even on a thumbnail memory hit");
+            photos[0].Missing = true;
+            Assert(!ReferenceEquals(updated, await cache.Load(photos[0], token)), "missing originals use durable previews");
+            photos[0].Missing = false;
+            var small = new ThumbnailCache(root, 1);
+            Assert(!ReferenceEquals(await small.Load(photos[0], token), await small.Load(photos[0], token)),
+                "oversized thumbnails bypass the memory cache");
         }
 
         static void CheckThumbnailCache(string output) {

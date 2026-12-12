@@ -268,6 +268,7 @@ namespace FrameShelf {
                 string previous = await Task.Run(() => library.Restore(picked));
                 ClearBackupError();
                 savedBackupRevision = -1;
+                ResetThumbnailCache();
                 RestoreLocation();
                 UpdateWatches();
                 SignalScan();
