@@ -17,7 +17,7 @@ namespace FrameShelf {
         readonly SemaphoreSlim fullDecode = new SemaphoreSlim(1);
         CancellationTokenSource pictureRequest, siblingRequest;
         Size originalPixelSize;
-        int detailRequestedVersion;
+        bool detailFailed;
         readonly HashSet<Task<List<Photo>>> siblingWorkers = new HashSet<Task<List<Photo>>>();
 
         bool fullscreenViewer, actualPixels;
@@ -261,6 +261,7 @@ namespace FrameShelf {
             imageName.Text = photo.Name;
             imageName.ToolTip = photo.FilePath + "\n拖动文件名可将原图复制到其他窗口";
             originalPixelSize = new Size();
+            detailFailed = false;
             UpdateViewerPosition();
             UpdateHeart();
             settingFilm = true;
@@ -302,12 +303,13 @@ namespace FrameShelf {
             }
         }
 
-        async Task RequestOriginalPixels() {
+        async Task RequestOriginalPixels(bool retry = false) {
             var currentBitmap = full.Source as BitmapSource;
-            if (currentBitmap == null || Current == null || pictureRequest != null || detailRequestedVersion == loadVersion ||
+            if (currentBitmap == null || Current == null || pictureRequest != null || (detailFailed && !retry) ||
                 (currentBitmap.PixelWidth >= originalPixelSize.Width && currentBitmap.PixelHeight >= originalPixelSize.Height)) return;
             int version = loadVersion;
-            detailRequestedVersion = version;
+            detailFailed = false;
+            UpdateViewerPosition();
             string path = Current.FilePath;
             using (var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
                 pictureRequest = request;
@@ -316,15 +318,21 @@ namespace FrameShelf {
                     BitmapSource detail;
                     try { detail = await Task.Run(() => Imaging.Decode(path, 0), request.Token); }
                     finally { fullDecode.Release(); }
-                    if (version == loadVersion && !closing && !request.IsCancellationRequested &&
-                        detail.PixelWidth == originalPixelSize.Width && detail.PixelHeight == originalPixelSize.Height) {
-                        full.Source = detail;
-                        ReapplyPixelScale();
-                        ClampPan();
-                        UpdateZoomText();
-                    }
+                    if (version != loadVersion || closing || request.IsCancellationRequested) return;
+                    if (detail.PixelWidth != originalPixelSize.Width || detail.PixelHeight != originalPixelSize.Height)
+                        throw new IOException("图片尺寸已变化。");
+                    full.Source = detail;
+                    ReapplyPixelScale();
+                    ClampPan();
+                    UpdateZoomText();
                 } catch (OperationCanceledException) { }
-                  catch (Exception) { /* Keep the already displayed preview if the original becomes unavailable. */ }
+                catch (Exception) {
+                    // Keep the preview and avoid retrying on every resize or wheel tick.
+                    if (version == loadVersion && !closing && !request.IsCancellationRequested) {
+                        detailFailed = true;
+                        UpdateViewerPosition();
+                    }
+                }
                 finally { if (ReferenceEquals(pictureRequest, request)) pictureRequest = null; }
             }
         }
@@ -332,7 +340,9 @@ namespace FrameShelf {
         void UpdateViewerPosition() {
             var label = (position + 1) + " / " + sequence.Count;
             if (originalPixelSize.Width > 0) label += "  ·  " + (int)originalPixelSize.Width + " × " + (int)originalPixelSize.Height;
-            Find<TextBlock>("ImageIndex").Text = label;
+            var index = Find<TextBlock>("ImageIndex");
+            index.Text = detailFailed ? "仅显示预览 · 点 1:1 重试  ·  " + label : label;
+            index.ToolTip = detailFailed ? "未能读取原始像素。请检查文件是否可用，再点 1:1 或按 Ctrl+1 重试。" : null;
             Find<Button>("Prev").IsEnabled = position > 0;
             Find<Button>("Next").IsEnabled = position < sequence.Count - 1;
         }
@@ -457,7 +467,7 @@ namespace FrameShelf {
             ReapplyPixelScale();
             ClampPan();
             UpdateZoomText();
-            _ = RequestOriginalPixels();
+            _ = RequestOriginalPixels(retry: true);
         }
         void UpdateZoomText() {
             bool fitted = !actualPixels && scale.ScaleX == 1;

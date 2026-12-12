@@ -251,7 +251,7 @@
         </StackPanel>
         <StackPanel VerticalAlignment="Center">
           <TextBlock x:Name="ImageName" FontWeight="SemiBold" FontSize="15" TextTrimming="CharacterEllipsis"/>
-          <TextBlock x:Name="ImageIndex" Foreground="{DynamicResource ViewerMuted}" Margin="0,3,0,0" FontSize="11"/>
+          <TextBlock x:Name="ImageIndex" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource ViewerMuted}" Margin="0,3,0,0" FontSize="11"/>
         </StackPanel>
       </DockPanel>
     </Border>

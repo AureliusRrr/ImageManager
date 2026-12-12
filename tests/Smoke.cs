@@ -1120,6 +1120,17 @@ namespace FrameShelf {
             Assert(((BitmapSource)image.Source).PixelWidth < width && label.Text.Contains("6000 × 1200"), "first paint limits decoded size but reports original dimensions");
             Wheel(stage, 120);
             await WaitFor(() => (image.Source as BitmapSource)?.PixelWidth == width, "zoom switches to the original pixels");
+            Assert(window.OpenDroppedImage(new DataObject(DataFormats.FileDrop, new[] { path })), "reopen panorama to test a transient lock");
+            await WaitFor(() => (image.Source as BitmapSource)?.PixelWidth < width, "reopened panorama uses a preview");
+            var preview = image.Source;
+            using (File.Open(path, FileMode.Open, FileAccess.Write, FileShare.None)) {
+                Wheel(stage, 120);
+                await WaitFor(() => label.Text.Contains("重试"), "a locked original offers a 1:1 retry");
+                Assert(ReferenceEquals(image.Source, preview), "failed original decode keeps the visible preview");
+            }
+            Click(actual);
+            await WaitFor(() => (image.Source as BitmapSource)?.PixelWidth == width && !label.Text.Contains("重试"),
+                "1:1 retries after the lock is released without reopening the file");
             Click(actual);
             await WaitFor(() => Math.Abs(DrawnDeviceWidth(image, stage) - width) < 4 &&
                 ((string)fit.Content).StartsWith("100%"), "1:1 renders the decoded panorama at its original device pixel scale");
