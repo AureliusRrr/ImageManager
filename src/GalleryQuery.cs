@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 
 namespace FrameShelf {
     internal enum GallerySort { Newest, Oldest, Name, Modified, Largest }
-    internal enum FileAvailability { All, Available, Missing }
+    internal enum FileAvailability { All, Available, Missing, Duplicates }
 
     // Presentation only: Windows may change logical sorting between releases.
     internal static class FileNameOrder {

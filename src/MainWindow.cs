@@ -376,13 +376,61 @@ namespace FrameShelf {
             });
         }
 
+        CancellationTokenSource duplicateRequest;
+        DuplicateSearch duplicates;
+
         void ApplyGalleryQuery(string anchor = null, bool retainSelection = true) {
             searchDelay.Stop();
             var availability = (FileAvailability)filterFiles.SelectedIndex;
             bool filtered = !string.IsNullOrWhiteSpace(searchBox.Text) || availability != FileAvailability.All;
+            duplicateRequest?.Cancel();
+            duplicates = null;
             var result = GalleryQuery.Apply(pagePhotos, searchBox.Text, (GallerySort)sortPhotos.SelectedIndex, availability);
+            var selected = retainSelection ? new HashSet<string>(gallery.SelectedItems.Cast<Photo>().Select(p => p.Id)) : new HashSet<string>();
+            if (availability == FileAvailability.Duplicates) {
+                SearchDuplicates(result, anchor, selected);
+                return;
+            }
+            ShowGalleryResults(result, anchor, selected, filtered);
+        }
+
+        async void SearchDuplicates(List<Photo> candidates, string anchor, HashSet<string> selected) {
+            using (var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
+                duplicateRequest = request;
+                var token = request.Token;
+                ShowGalleryResults(new List<Photo>(), null, new HashSet<string>(), true);
+                var title = Find<TextBlock>("EmptyTitle");
+                var hint = Find<TextBlock>("EmptyHint");
+                title.Text = "正在比对图片…";
+                hint.Text = "只读取大小相同的文件，清除筛选即可停止。";
+                var progress = new Progress<int>(count => {
+                    if (request == duplicateRequest && !token.IsCancellationRequested)
+                        hint.Text = "已检查 " + count + " 个候选文件，清除筛选即可停止。";
+                });
+                try {
+                    var found = await Task.Run(() => DuplicateSearch.Run(candidates, token, progress), token);
+                    if (token.IsCancellationRequested || closing) return;
+                    duplicates = found;
+                    ShowGalleryResults(found.Photos, anchor, selected, true);
+                    if (found.Photos.Count == 0) {
+                        title.Text = "未找到重复图片";
+                        hint.Text = found.Skipped == 0 ? "当前范围内没有文件内容相同的图片。" :
+                            "有 " + found.Skipped + " 个文件已变化或无法读取，请稍后重试。";
+                    }
+                } catch (OperationCanceledException) { }
+                catch (System.Security.Cryptography.CryptographicException) {
+                    if (!token.IsCancellationRequested) {
+                        title.Text = "无法比对图片";
+                        hint.Text = "无法计算文件摘要，请清除筛选后重试。";
+                    }
+                } finally {
+                    if (request == duplicateRequest) duplicateRequest = null;
+                }
+            }
+        }
+
+        void ShowGalleryResults(List<Photo> result, string anchor, HashSet<string> selected, bool filtered) {
             if (!ReferenceEquals(gallery.ItemsSource, result)) {
-                var selected = retainSelection ? new HashSet<string>(gallery.SelectedItems.Cast<Photo>().Select(p => p.Id)) : new HashSet<string>();
                 photos = result;
                 restoringGallerySelection = true;
                 try {
@@ -445,7 +493,9 @@ namespace FrameShelf {
             Find<Button>("BatchDelete").IsEnabled = available;
             Find<Button>("SelectionToggle").IsEnabled = SelectionActive || photos.Count > 0;
             string count = photos.Count == pagePhotos.Count ? photos.Count.ToString() : photos.Count + " / " + pagePhotos.Count;
-            Find<TextBlock>("CountText").Text = count + " 张图片" + (SelectionActive ? " · 已选 " + selected + " 张" : "");
+            var summary = duplicates == null ? count + " 张图片" : duplicates.Groups + " 组 · " + photos.Count + " 张重复图片";
+            if (duplicates != null && duplicates.Skipped > 0) summary += " · 已跳过 " + duplicates.Skipped + " 张";
+            Find<TextBlock>("CountText").Text = summary + (SelectionActive ? " · 已选 " + selected + " 张" : "");
         }
     }
 }

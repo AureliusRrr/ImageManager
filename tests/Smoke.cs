@@ -30,6 +30,7 @@ namespace FrameShelf {
             CheckGalleryQuery();
             CheckWatchPaths(output, demo);
             CheckBatchScan(output);
+            CheckDuplicates(output);
             if(args.Length == 3 && args[2] == "--data-only"){
                 File.Copy(Path.Combine(demo,"study-1.jpg"),Path.Combine(fixtures,"样本-1.jpg"));
                 CheckUpgradeAndRecovery(output,fixtures);
@@ -267,6 +268,46 @@ namespace FrameShelf {
                     Console.WriteLine(FormattableString.Invariant(
                         $"idle-scan {(baseline ? "baseline" : "candidate")} {i / 2}: {count} files, wall={clock.Elapsed.TotalMilliseconds:F1} ms, cpu={used.TotalMilliseconds:F1} ms"));
                 }
+            }
+        }
+
+        static void CheckDuplicates(string output) {
+            string root = Directory.CreateDirectory(Path.Combine(output, "duplicates")).FullName;
+            var token = System.Threading.CancellationToken.None;
+            using (var lib = new Library(Path.Combine(output, "duplicates-library"))) {
+                var originals = new List<Photo>();
+                foreach (int value in new[] { 9, 4, 1, 4, 9, 9, 4 }) {
+                    string path = Path.Combine(root, "image-" + originals.Count + ".png");
+                    var bytes = new byte[130000];
+                    bytes[bytes.Length - 1] = (byte)value;
+                    File.WriteAllBytes(path, bytes);
+                    originals.Add(lib.Track(path));
+                }
+                File.Delete(originals[5].FilePath);
+                originals[6].Missing = true;
+                var found = DuplicateSearch.Run(originals, token);
+                Assert(found.Groups == 2 && found.Skipped == 1 && found.Photos.Select(p => p.Id)
+                    .SequenceEqual(new[] { 0, 4, 1, 3 }.Select(i => originals[i].Id)),
+                    "duplicates group by full contents in input order, skipping missing and unreadable paths");
+                Assert(found.Photos.Select(p => p.DuplicateGroup).SequenceEqual(new[] { 1, 1, 2, 2 }) &&
+                    originals.All(p => p.DuplicateGroup == 0), "duplicate numbers never leak into the unfiltered gallery");
+                Assert(MainWindow.RecyclePrompt(found.Photos.Take(3).ToList(), found.Photos).Contains("1 组") &&
+                    !MainWindow.RecyclePrompt(found.Photos.Take(1).ToList(), found.Photos).Contains("全部副本"),
+                    "recycle prompt warns only when all displayed copies of a group are selected");
+                using (File.Open(originals[0].FilePath, FileMode.Open, FileAccess.Write, FileShare.None)) {
+                    var locked = DuplicateSearch.Run(originals, token);
+                    Assert(locked.Groups == 1 && locked.Skipped == 2, "a locked file cannot make a false duplicate pair");
+                }
+                string replaced = originals[1].FilePath;
+                File.Move(replaced, replaced + ".bak");
+                File.Copy(replaced + ".bak", replaced);
+                File.SetLastWriteTimeUtc(replaced, new DateTime(originals[1].Stamp, DateTimeKind.Utc));
+                var stale = DuplicateSearch.Run(originals, token);
+                Assert(stale.Groups == 1 && stale.Skipped == 2, "replaced files with matching metadata are skipped");
+                bool canceled = false;
+                try { DuplicateSearch.Run(originals, new System.Threading.CancellationToken(true)); }
+                catch (OperationCanceledException) { canceled = true; }
+                Assert(canceled && lib.List("recent").Count == originals.Count, "a canceled comparison leaves library records intact");
             }
         }
 
@@ -895,6 +936,25 @@ namespace FrameShelf {
             await WaitFor(() => gallery.Items.Count == unfiltered, "gallery clears the return-test filter");
             int total = gallery.Items.Count;
             var search = (TextBox)shell.FindName("SearchBox");
+            var state = (ComboBox)shell.FindName("FilterFiles");
+            state.SelectedIndex = (int)FileAvailability.Duplicates;
+            state.SelectedIndex = (int)FileAvailability.All;
+            await Task.Delay(250);
+            Assert(gallery.Items.Count == total, "cancelled duplicate results cannot overwrite a later filter");
+            search.Text = "name:样本 ext:jpg";
+            state.SelectedIndex = (int)FileAvailability.Duplicates;
+            await WaitFor(() => gallery.Items.Count > 0 && gallery.Items.Cast<Photo>().All(p => p.DuplicateGroup > 0),
+                "duplicate filter groups matching originals");
+            Assert(gallery.Items.Cast<Photo>().All(p => p.Name.Contains("样本")) &&
+                gallery.Items.Cast<Photo>().GroupBy(p => p.DuplicateGroup).All(g => g.Count() == 9),
+                "duplicate groups respect the current search and keep all nine copies");
+            await Capture(w, "duplicate-groups");
+            search.Text = "name:sample ext:png";
+            await WaitFor(() => ((TextBlock)shell.FindName("EmptyTitle")).Text == "未找到重复图片",
+                "unique file shows a dedicated empty result");
+            Click((Button)shell.FindName("ResetFilters"));
+            await WaitFor(() => gallery.Items.Count == total && gallery.Items.Cast<Photo>().All(p => p.DuplicateGroup == 0),
+                "clearing duplicates restores the full gallery and its original labels");
             search.Text = "folder:pictures ext:png name:sample";
             await WaitFor(() => gallery.Items.Count == 1 && ((Photo)gallery.Items[0]).Name == "sample.png", "scoped search updates the gallery");
             search.Text = "name:sample ext:jpg";

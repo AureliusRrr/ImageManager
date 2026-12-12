@@ -187,6 +187,7 @@
         <ComboBox x:Name="FilterFiles" Grid.Column="2" MinWidth="103" Margin="7,0,0,0" SelectedIndex="0" VerticalAlignment="Bottom"
                   ToolTip="文件状态" AutomationProperties.Name="文件状态">
           <ComboBoxItem Content="全部文件"/><ComboBoxItem Content="原图可用"/><ComboBoxItem Content="缺失原图"/>
+          <ComboBoxItem Content="重复图片" ToolTip="在当前搜索结果中按文件内容分组，保留所有原图"/>
         </ComboBox>
       </Grid>
 

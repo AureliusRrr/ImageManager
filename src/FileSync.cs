@@ -144,9 +144,19 @@ namespace FrameShelf {
             }
         }
 
+        internal static string RecyclePrompt(List<Photo> available, List<Photo> visible) {
+            string question = "将选中的 " + available.Count + " 个原文件移到 Windows 回收站？";
+            if (!available.Any(p => p.DuplicateGroup > 0)) return question;
+            var selected = new HashSet<string>(available.Select(p => p.Id));
+            int complete = visible.Where(p => p.DuplicateGroup > 0).GroupBy(p => p.DuplicateGroup)
+                .Count(group => group.All(p => selected.Contains(p.Id)));
+            return complete == 0 ? question : question + "\n\n其中 " + complete +
+                " 组已选中当前结果里的全部副本。如果要保留原图，请先返回并取消勾选。";
+        }
+
         void ConfirmBatchRecycle(List<Photo> available) {
             if (available.Count == 0) return;
-            if (MessageBox.Show(this, "将选中的 " + available.Count + " 个原文件移到 Windows 回收站？",
+            if (MessageBox.Show(this, RecyclePrompt(available, photos),
                 "移到回收站", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
                 RunBatch(available, null);
         }

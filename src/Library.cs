@@ -17,11 +17,18 @@ namespace FrameShelf {
         public long Size {get;set;}
         public long Added {get;set;}
         public string Identity {get;set;}
+        internal int DuplicateGroup { get; private set; }
+        internal Photo InDuplicateGroup(int number) {
+            var copy = (Photo)MemberwiseClone();
+            copy.DuplicateGroup = number;
+            return copy;
+        }
+
         public string Detail { get {
             var type = Path.GetExtension(FilePath).TrimStart('.').ToUpperInvariant();
             var size = Size >= 1048576 ? (Size / 1048576.0).ToString("0.#") + " MB"
                 : Size >= 1024 ? (Size / 1024.0).ToString("0.#") + " KB" : Size + " B";
-            return type + "  ·  " + size;
+            return (DuplicateGroup > 0 ? "第 " + DuplicateGroup + " 组  ·  " : "") + type + "  ·  " + size;
         } }
         public static Photo Temporary(string path) {
             var f=new FileInfo(path);
@@ -173,16 +180,18 @@ namespace FrameShelf {
         static bool MatchesIndexedFile(string path, Photo indexed) {
             // Path is an exact match. Check identity and metadata from the same open handle;
             // size and timestamp alone cannot distinguish a same-name replacement.
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                FileInfoNative i;
-                if (!GetFileInformationByHandle(stream.SafeFileHandle, out i)) return false;
-                long size = ((long)i.highSize << 32) | i.lowSize;
-                long writeTime = ((long)i.write.dwHighDateTime << 32) | (uint)i.write.dwLowDateTime;
-                return size == indexed.Size && writeTime == indexed.Stamp - WindowsFileTimeEpoch &&
-                    FileKey(i) == indexed.Identity;
-            }
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                return MatchesIndexedFile(stream, indexed);
         }
 
+        internal static bool MatchesIndexedFile(FileStream stream, Photo indexed) {
+            FileInfoNative i;
+            if (!GetFileInformationByHandle(stream.SafeFileHandle, out i)) return false;
+            long size = ((long)i.highSize << 32) | i.lowSize;
+            long writeTime = ((long)i.write.dwHighDateTime << 32) | (uint)i.write.dwLowDateTime;
+            return size == indexed.Size && writeTime == indexed.Stamp - WindowsFileTimeEpoch &&
+                FileKey(i) == indexed.Identity;
+        }
         static readonly long WindowsFileTimeEpoch = DateTime.FromFileTimeUtc(0).Ticks;
         public Photo Track(string path) { lock (gate) using (fileLock.Enter()) return TrackFile(path); }
 
