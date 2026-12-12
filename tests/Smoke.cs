@@ -29,6 +29,7 @@ namespace FrameShelf {
             }
             CheckGalleryQuery();
             CheckWatchPaths(output, demo);
+            CheckBatchScan(output);
             if(args.Length == 3 && args[2] == "--data-only"){
                 File.Copy(Path.Combine(demo,"study-1.jpg"),Path.Combine(fixtures,"样本-1.jpg"));
                 CheckUpgradeAndRecovery(output,fixtures);
@@ -266,6 +267,30 @@ namespace FrameShelf {
                     Console.WriteLine(FormattableString.Invariant(
                         $"idle-scan {(baseline ? "baseline" : "candidate")} {i / 2}: {count} files, wall={clock.Elapsed.TotalMilliseconds:F1} ms, cpu={used.TotalMilliseconds:F1} ms"));
                 }
+            }
+        }
+
+        static void CheckBatchScan(string output) {
+            string root = Directory.CreateDirectory(Path.Combine(output, "batch-import")).FullName;
+            string home = Path.Combine(output, "batch-import-library");
+            var token = System.Threading.CancellationToken.None;
+            var paths = Enumerable.Range(0, 70).Select(i => Path.Combine(root, i + ".png")).ToArray();
+            byte[] bytes = Convert.FromBase64String(WorkflowPng);
+            foreach (string path in paths) File.WriteAllBytes(path, bytes);
+            using (var lib = new Library(home)) {
+                lib.AddRoot(root);
+                using (File.Open(paths[10], FileMode.Open, FileAccess.Write, FileShare.None)) {
+                    Assert(lib.Scan(token), "an unfinished file requests another scan");
+                    Assert(lib.List("recent").Count == paths.Length - 1 && lib.ByPath(paths[10]) == null,
+                        "other files import exactly once across batch boundaries and a locked file");
+                }
+                Assert(!lib.Scan(token) && lib.List("recent").Count == paths.Length, "retry imports only the previously locked file");
+                long version = lib.Revision;
+                Assert(!lib.Scan(token) && version == lib.Revision, "an unchanged batched library stays idle");
+                bool canceled = false;
+                try { lib.Scan(new System.Threading.CancellationToken(true)); }
+                catch (OperationCanceledException) { canceled = true; }
+                Assert(canceled && version == lib.Revision, "a canceled scan leaves the library unchanged");
             }
         }
 

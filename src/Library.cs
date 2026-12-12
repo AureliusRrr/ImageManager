@@ -187,6 +187,14 @@ namespace FrameShelf {
         public Photo Track(string path) { lock (gate) using (fileLock.Enter()) return TrackFile(path); }
 
         Photo TrackFile(string path, bool inTransaction = false, string expectedIdentity = null) {
+            bool written;
+            var photo = TrackFile(path, inTransaction, expectedIdentity, out written);
+            if (written && !inTransaction) Changed();
+            return photo;
+        }
+
+        Photo TrackFile(string path, bool inTransaction, string expectedIdentity, out bool written) {
+            written = false;
             if (!Supported(path)) throw new IOException("图片格式不受支持。");
             var file = new FileInfo(path);
             // Keep the path and image stable while reading metadata and updating the index.
@@ -230,9 +238,42 @@ namespace FrameShelf {
                 };
                 if (displaced != null && !inTransaction) db.Transaction(store);
                 else store();
-                Changed();
+                written = true;
                 return ById(id);
             }
+        }
+
+        // Keep write transactions short so browsing and other windows can interleave.
+        const int ScanBatchSize = 32;
+        bool IndexBatch(List<string> paths, CancellationToken token) {
+            if (paths.Count > 1) {
+                try {
+                    lock (gate) using (fileLock.Enter()) {
+                        bool changed = false;
+                        db.Transaction(() => {
+                            foreach (string path in paths) {
+                                token.ThrowIfCancellationRequested();
+                                bool written;
+                                TrackFile(path, true, null, out written);
+                                changed |= written;
+                            }
+                        });
+                        if (changed) Changed();
+                    }
+                    return false;
+                } catch (IOException) { }
+                  catch (UnauthorizedAccessException) { }
+                // Rollback covers the whole batch, including displaced originals. Retry
+                // independently so a locked or incomplete file cannot block its neighbors.
+            }
+            bool retry = false;
+            foreach (string path in paths) {
+                token.ThrowIfCancellationRequested();
+                try { Track(path); }
+                catch (IOException) { retry = true; }
+                catch (UnauthorizedAccessException) { }
+            }
+            return retry;
         }
         static IEnumerable<string> Files(string root){
             var pending=new Stack<string>();pending.Push(root);
@@ -254,15 +295,22 @@ namespace FrameShelf {
             var indexed = verifyEveryRow ? null : previous
                 .Where(p => !p.Missing && p.Size > 0 && !string.IsNullOrEmpty(p.Identity))
                 .ToDictionary(p => p.FilePath, StringComparer.Ordinal);
+            var pending = new List<string>(ScanBatchSize);
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var root in Roots())foreach(var path in Files(root)){
                 token.ThrowIfCancellationRequested();if(!seen.Add(path))continue;
                 try {
                     Photo snapshot;
                     if (indexed != null && indexed.TryGetValue(path, out snapshot) && MatchesIndexedFile(path, snapshot)) continue;
-                    Track(path);
-                } catch(IOException){retry=true;}catch(UnauthorizedAccessException){}
+                    if (verifyEveryRow) { Track(path); continue; }
+                } catch(IOException){retry=true;continue;}catch(UnauthorizedAccessException){continue;}
+                pending.Add(path);
+                if (pending.Count == ScanBatchSize) {
+                    retry |= IndexBatch(pending, token);
+                    pending.Clear();
+                }
             }
+            if (pending.Count > 0) retry |= IndexBatch(pending, token);
             var missingParents=new Dictionary<string,HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach(var p in previous){
                 token.ThrowIfCancellationRequested();if(seen.Contains(p.FilePath))continue;
