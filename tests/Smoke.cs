@@ -57,6 +57,7 @@ namespace FrameShelf {
             CheckThumbnailCache(output);
             CheckMemoryThumbnails(output).GetAwaiter().GetResult();
             CheckFavoritePreservesWorkflow(output);
+            CheckFavoriteUndo(output, fixtures);
             bool checkWebp = args.Length != 3 || args[2] != "--without-webp";
             if (checkWebp) {
                 var webpFixtures = new[] {
@@ -601,6 +602,27 @@ namespace FrameShelf {
                 return sha.ComputeHash(stream);
         }
 
+        static void CheckFavoriteUndo(string output, string fixtures) {
+            using (var library = new Library(Path.Combine(output, "favorite-undo"))) {
+                string first = library.Track(Path.Combine(fixtures, "样本-1.jpg")).Id;
+                string second = library.Track(Path.Combine(fixtures, "样本-2.jpg")).Id;
+                string album = library.AddAlbum("作品");
+                string removed = library.AddAlbum("临时");
+                library.GroupMany(new[] { album, removed }, new[] { first });
+                var added = library.Favorite(new[] { first, second }, true);
+                Assert(library.UndoFavorite(added) && !library.ById(second).Favorite && library.ById(first).Favorite &&
+                    library.List(album).Single().Id == first, "undo of mixed selection leaves pre-existing favorites untouched");
+                var unstar = library.Favorite(new[] { first }, false);
+                library.DeleteAlbum(removed);
+                Assert(library.UndoFavorite(unstar) && library.List(album).Single().Id == first && library.Albums().Count == 1,
+                    "undo restores remaining album membership without recreating deleted albums");
+                var another = library.Favorite(new[] { second }, true);
+                using (var other = new Library(library.Home)) other.Group(album, new[] { second }, true);
+                Assert(!library.UndoFavorite(another) && library.List(album).Count == 2,
+                    "undo never removes a newer album assignment from another window");
+            }
+        }
+
         static void CheckFavoritePreservesWorkflow(string output) {
             string original = Path.Combine(output, "workflow.png");
             File.WriteAllBytes(original, Convert.FromBase64String(WorkflowPng));
@@ -666,8 +688,8 @@ namespace FrameShelf {
             var nav=Logical<ListBox>(layout).Single(x => x.Name == "SettingsNav");
             var body=Logical<ContentControl>(layout).Single(x => x.Name == "SettingsBody");
             Assert(nav.Items.Count==5 && nav.SelectedIndex==0, "settings opens on Appearance with five categories");
-            var theme=Logical<ComboBox>(body).Single(x => x.Name == "AppearanceTheme");
-            var density=Logical<ComboBox>(body).Single(x => x.Name == "AppearanceDensity");
+            var theme=Logical<ListBox>(body).Single(x => x.Name == "AppearanceTheme");
+            var density=Logical<ListBox>(body).Single(x => x.Name == "AppearanceDensity");
             var film=Logical<CheckBox>(body).Single(x => x.Name == "AppearanceFilm");
             theme.SelectedIndex=2;
             Assert(Theme.Dark && library.Pref("appearanceTheme")=="dark","dark theme applies immediately and is saved");
@@ -680,9 +702,15 @@ namespace FrameShelf {
                 "light theme and gallery density persist from Appearance");
             Assert(((ListBox)((Grid)owner.Content).FindName("Film")).Visibility == Visibility.Collapsed,
                 "filmstrip preference takes effect immediately");
-            Assert(((SolidColorBrush)layout.Background).Color == Color.FromRgb(250,250,252),
+            Assert(((SolidColorBrush)layout.Background).Color == Colors.White,
                 "the settings canvas shares the gallery background");
             await Capture(owner, "settings-light");
+            var captions = Logical<CheckBox>(body).Single(x => x.Name == "AppearanceCaptions");
+            var automation = (IToggleProvider)new CheckBoxAutomationPeer(captions).GetPattern(PatternInterface.Toggle);
+            automation.Toggle();
+            Assert(library.Pref("photosOnly") == "1", "settings switch and gallery use the same caption preference");
+            automation.Toggle();
+            Assert(library.Pref("photosOnly") == "0", "settings can return to normal gallery captions");
             var root = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(backupFolder), new string('长', 85))).FullName;
             library.AddRoot(root);
             nav.SelectedIndex=1;
@@ -984,6 +1012,8 @@ namespace FrameShelf {
             await WaitFor(() => Descendant<Thumb>(gallery)?.Source != null, "thumbnail loads");
             await CheckAppearance(w, gallery);
             await CheckGalleryKeys(w, gallery);
+            await CheckWorkspace(w, shell, gallery, library);
+            await CheckCommands(w, shell, gallery);
             await CheckContextMenu(shell, gallery);
             await CheckSelection(shell, gallery, library);
             await CheckTextEditorMenu((TextBox)shell.FindName("SearchBox"));
@@ -997,7 +1027,11 @@ namespace FrameShelf {
             state.SelectedIndex = (int)FileAvailability.All;
             await Task.Delay(250);
             Assert(gallery.Items.Count == total, "cancelled duplicate results cannot overwrite a later filter");
+            int samples = gallery.Items.Cast<Photo>().Count(p => p.Name.StartsWith("样本-") && p.Name.EndsWith(".jpg"));
             search.Text = "name:样本 ext:jpg";
+            await WaitFor(() => samples > 0 && gallery.Items.Count == samples && gallery.Items.Cast<Photo>().All(p => p.Name.StartsWith("样本-")),
+                "scoped filename search excludes codec fixtures");
+            await Capture(w, "gallery-search");
             state.SelectedIndex = (int)FileAvailability.Duplicates;
             await WaitFor(() => gallery.Items.Count > 0 && gallery.Items.Cast<Photo>().All(p => p.DuplicateGroup > 0),
                 "duplicate filter groups matching originals");
@@ -1054,7 +1088,7 @@ namespace FrameShelf {
             Assert(ReferenceEquals(filteredSource, gallery.ItemsSource), "returning from an unchanged viewer reuses the filtered grid");
             Click((Button)shell.FindName("ClearSearch"));
             await WaitFor(() => gallery.Items.Count == total, "clearing search restores the view");
-            var density = (ComboBox)shell.FindName("Density");
+            var density = (ListBox)shell.FindName("Density");
             density.SelectedIndex = 0;
             Assert(Tiles.GetTileWidth(gallery) == 140 && library.Pref("galleryDensity") == "0", "compact thumbnail density applies and persists");
             density.SelectedIndex = 2;
@@ -1069,13 +1103,33 @@ namespace FrameShelf {
             var sizes = gallery.Items.Cast<Photo>().Select(p => p.Size).ToArray();
             Assert(sizes.SequenceEqual(sizes.OrderByDescending(size => size)) && library.Pref("gallerySort") == "Largest", "gallery applies and saves the chosen sort");
             sort.SelectedIndex = (int)GallerySort.Newest;
-            gallery.SelectedIndex = 1;
+            gallery.SelectedIndex = gallery.Items.IndexOf(gallery.Items.Cast<Photo>().First(p => !p.Favorite && p.Name.StartsWith("样本-")));
             var photo = (Photo)gallery.SelectedItem;
             Press(gallery, Key.Enter);
             await WaitFor(() => full.Source != null, "large image loads");
             Assert(((TextBlock)shell.FindName("ImageName")).Text == photo.Name, "the selected photo opens");
             await Capture(w, "viewer");
+            var information = (Border)shell.FindName("InfoPanel");
+            var infoPath = (TextBlock)shell.FindName("InfoPath");
+            var canvas = (Grid)shell.FindName("CanvasArea");
+            double canvasWidth = canvas.ActualWidth;
+            Press(canvas, Key.I);
+            await WaitFor(() => information.IsVisible && canvas.ActualWidth < canvasWidth && infoPath.Text == photo.FilePath &&
+                ((TextBlock)shell.FindName("InfoDimensions")).Text.Contains("像素"), "information panel shows original dimensions and path");
+            await Capture(w, "viewer-information");
+            Press(canvas, Key.Right);
+            await WaitFor(() => infoPath.Text != photo.FilePath && full.Source != null, "information follows navigation");
+            Press(canvas, Key.Left);
+            await WaitFor(() => infoPath.Text == photo.FilePath && full.Source != null, "returning restores the previous file information");
             await CheckFullscreen(w, shell);
+            Assert(information.IsVisible, "exiting fullscreen restores the information panel");
+            Click((Button)shell.FindName("InfoClose"));
+            await WaitFor(() => !information.IsVisible && canvas.ActualWidth == canvasWidth, "closing information gives space back to the picture");
+            var zoomScale = ((TransformGroup)full.RenderTransform).Children.OfType<ScaleTransform>().Single();
+            Click((Button)shell.FindName("ZoomIn"));
+            await WaitFor(() => Math.Abs(zoomScale.ScaleX - 1.18) < .001, "zoom-in control matches wheel zoom");
+            Click((Button)shell.FindName("ZoomOut"));
+            await WaitFor(() => Math.Abs(zoomScale.ScaleX - 1) < .001, "zoom-out control returns to fit");
             var heart = (Button)shell.FindName("Heart");
             Click(heart);
             await WaitFor(() => library.ByPath(photo.FilePath)?.Favorite == true && heart.IsEnabled, "favorite updates");
@@ -1226,7 +1280,9 @@ namespace FrameShelf {
             if (gallery.SelectionMode == SelectionMode.Multiple) Press(gallery, Key.Escape);
             Assert(gallery.SelectionMode == SelectionMode.Single && !favorite.IsVisible && !move.IsVisible && !delete.IsVisible,
                 "leaving selection mode restores single-item browsing");
-            library.Favorite(photos.Select(p => p.Id).ToArray(), false);
+            Click((Button)shell.FindName("UndoFavorite"));
+            await WaitFor(() => photos.All(p => !library.ById(p.Id).Favorite) && !((Border)shell.FindName("FavoriteNotice")).IsVisible,
+                "the batch action can be undone even after leaving selection mode");
         }
 
         static async Task CheckContextMenu(Grid shell, ListBox gallery) {
@@ -1332,6 +1388,7 @@ namespace FrameShelf {
             Press(stage, Key.F11);
             await WaitFor(() => window.WindowState == WindowState.Maximized && window.WindowStyle == WindowStyle.None && !film.IsVisible,
                 "F11 enters borderless viewing and hides the filmstrip");
+            Assert(!((Border)shell.FindName("InfoPanel")).IsVisible, "fullscreen hides image details");
             await Capture(window, "viewer-fullscreen");
             Press(stage, Key.Escape);
             await WaitFor(() => window.WindowState == previousState && window.WindowStyle == previousStyle
@@ -1343,6 +1400,92 @@ namespace FrameShelf {
             Click(fullscreen);
             await WaitFor(() => window.WindowStyle == previousStyle && film.Visibility == previousFilm,
                 "fullscreen button also returns to the previous viewer layout");
+        }
+
+        static async Task CheckCommands(MainWindow window, Grid shell, ListBox gallery) {
+            var commands = (Grid)shell.FindName("CommandPanel");
+            var list = (ListBox)shell.FindName("CommandList");
+            var text = (TextBox)shell.FindName("CommandQuery");
+            var trigger = (Button)shell.FindName("QuickActions");
+            var original = gallery.ItemsSource;
+            Click(trigger);
+            await WaitFor(() => commands.IsVisible && list.Items.Count >= 10, "quick actions list library tools and albums");
+            Assert(!gallery.IsHitTestVisible && gallery.IsEnabled && !ApplicationCommands.Open.CanExecute(null, text), "command overlay blocks input to the underlying library");
+            await Capture(window, "commands");
+            Press(text, Key.Down);
+            Assert(list.SelectedIndex == 1, "down changes the command selection");
+            text.Text = "no matching command";
+            Assert(list.Items.Count == 0 && ((TextBlock)shell.FindName("CommandEmpty")).IsVisible, "commands explain empty search results");
+            Press(text, Key.Escape);
+            Assert(!commands.IsVisible && gallery.IsHitTestVisible && gallery.ItemsSource == original, "Escape closes commands without changing the grid");
+            Click(trigger);
+            await WaitFor(() => commands.IsVisible && text.Text == "", "opening quick actions starts a new search");
+            text.Text = "绘画参考";
+            Assert(list.Items.Count == 1, "search finds a named album");
+            Press(text, Key.Enter);
+            await WaitFor(() => !commands.IsVisible && ((TextBlock)shell.FindName("TitleText")).Text == "绘画参考" &&
+                gallery.Items.Count == 1, "Enter jumps to a matching album");
+            Click((Button)shell.FindName("RecentButton"));
+            await WaitFor(() => gallery.Items.Count > 50, "recent page returns after a palette jump");
+        }
+
+        static async Task CheckWorkspace(MainWindow window, Grid shell, ListBox gallery, Library library) {
+            var sidebar = (Border)shell.FindName("Sidebar");
+            var bar = (Grid)shell.FindName("TopBar");
+            var icon = (Image)shell.FindName("BrandIcon");
+            var panel = Descendant<Tiles>(gallery);
+            var photosOnly = (CheckBox)shell.FindName("PhotosOnly");
+            var captionsHeight = panel.ExtentHeight;
+            Assert((icon.Source as BitmapSource)?.PixelWidth == 64, "sidebar uses the embedded high-DPI app icon");
+            photosOnly.IsChecked = true;
+            window.UpdateLayout();
+            await WaitFor(() => panel.ExtentHeight < captionsHeight && library.Pref("photosOnly") == "1",
+                "photos-only view reclaims caption height");
+            double width = bar.ActualWidth;
+            Click((Button)shell.FindName("HidePanel"));
+            await WaitFor(() => !sidebar.IsVisible && bar.ActualWidth > width && library.Pref("showSidebar") == "0",
+                "collapsing the sidebar expands the workspace and persists");
+            await Capture(window, "gallery-photos-only");
+            Click((Button)shell.FindName("ShowPanel"));
+            await WaitFor(() => sidebar.IsVisible && library.Pref("showSidebar") == "1", "sidebar can be restored");
+            photosOnly.IsChecked = false;
+            await WaitFor(() => library.Pref("photosOnly") == "0" && panel.ExtentHeight == captionsHeight,
+                "returning to caption mode restores the original row height");
+            var favorite = gallery.Items.Cast<Photo>().First(p => p.Favorite);
+            var container = gallery.ItemContainerGenerator.ContainerFromItem(favorite) as ListBoxItem;
+            if (container == null) {
+                panel.RevealIndex(gallery.Items.IndexOf(favorite));
+                window.UpdateLayout();
+                container = (ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(favorite);
+            }
+            var heart = Descendant<Button>(container);
+            Assert(heart != null && heart.Name == "QuickHeart" && heart.IsVisible, "favorited photo exposes quick toggle");
+            var undo = (Button)shell.FindName("UndoFavorite");
+            panel.SetVerticalOffset(panel.VerticalOffset + 22);
+            window.UpdateLayout();
+            var offset = panel.VerticalOffset;
+            Click(heart);
+            await WaitFor(() => undo.IsVisible && !library.ById(favorite.Id).Favorite, "unfavoriting offers undo in the gallery");
+            await Capture(window, "gallery-undo");
+            Assert(panel.VerticalOffset == offset, "toggling a heart preserves a partially scrolled row");
+            Click(undo);
+            await WaitFor(() => !undo.IsVisible && library.ById(favorite.Id).Favorite &&
+                library.Albums().All(a => library.List(a[0]).Any(p => p.Id == favorite.Id)),
+                "undo in the gallery restores both album assignments");
+            window.UpdateLayout();
+            var plain = gallery.Items.Cast<Photo>().First(p => !p.Favorite && !p.Missing &&
+                gallery.ItemContainerGenerator.ContainerFromItem(p) != null);
+            var target = (ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(plain);
+            Click(Descendant<Button>(target));
+            await WaitFor(() => library.ById(plain.Id).Favorite, "tile heart adds favorite without opening the viewer");
+            await WaitFor(() => gallery.Items.Cast<Photo>().Any(p => p.Id == plain.Id && p.Favorite), "gallery updates the favorite marker");
+            window.UpdateLayout();
+            var saved = gallery.Items.Cast<Photo>().Single(p => p.Id == plain.Id);
+            var savedItem = (ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(saved);
+            Click(Descendant<Button>(savedItem));
+            await WaitFor(() => !library.ById(plain.Id).Favorite, "tile heart removes the favorite");
+            Press(gallery, Key.Home);
+            await WaitFor(() => panel.FirstIndex == 0, "home reveals first tile after gallery actions");
         }
 
         static async Task CheckGalleryKeys(MainWindow window, ListBox gallery) {
@@ -1377,7 +1520,7 @@ namespace FrameShelf {
             double width = w.Width, height = w.Height;
             try {
                 Theme.Apply(false, false);
-                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(250, 250, 252), "light appearance uses the updated gallery background");
+                Assert(((SolidColorBrush)shell.Background).Color == Colors.White, "light appearance uses the updated gallery background");
                 var searchHint = (TextBlock)shell.FindName("SearchHint");
                 var searchShortcut = (Border)shell.FindName("SearchShortcut");
                 var searchBox = (TextBox)shell.FindName("SearchBox");
@@ -1385,7 +1528,7 @@ namespace FrameShelf {
                     "wide search explains what it matches and shows its shortcut");
                 await Capture(w, "gallery-light");
                 Theme.Apply(true, false);
-                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(17, 18, 22), "dark appearance applies to the existing gallery");
+                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(28, 28, 28), "dark appearance applies to the existing gallery");
                 await Capture(w, "gallery-dark");
 
                 Theme.Apply(false, true);
@@ -1399,7 +1542,7 @@ namespace FrameShelf {
                     ((SolidColorBrush)Theme.Brush("FavoriteBadgeInk")).Color == SystemColors.HighlightTextColor,
                     "favorite marker keeps the system contrast color pair");
                 Theme.Apply(true, false);
-                Assert(!Theme.HighContrast && ((SolidColorBrush)shell.Background).Color == Color.FromRgb(17,18,22),
+                Assert(!Theme.HighContrast && ((SolidColorBrush)shell.Background).Color == Color.FromRgb(28,28,28),
                     "leaving system contrast restores the chosen app theme");
 
                 w.Width = w.MinWidth; w.Height = w.MinHeight;

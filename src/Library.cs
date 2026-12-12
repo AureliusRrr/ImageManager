@@ -17,19 +17,18 @@ namespace FrameShelf {
         public long Size {get;set;}
         public long Added {get;set;}
         public string Identity {get;set;}
-        internal int DuplicateGroup { get; private set; }
+        public int DuplicateGroup { get; private set; }
         internal Photo InDuplicateGroup(int number) {
             var copy = (Photo)MemberwiseClone();
             copy.DuplicateGroup = number;
             return copy;
         }
 
-        public string Detail { get {
-            var type = Path.GetExtension(FilePath).TrimStart('.').ToUpperInvariant();
-            var size = Size >= 1048576 ? (Size / 1048576.0).ToString("0.#") + " MB"
+        public string FileSize { get {
+            return Size >= 1048576 ? (Size / 1048576.0).ToString("0.#") + " MB"
                 : Size >= 1024 ? (Size / 1024.0).ToString("0.#") + " KB" : Size + " B";
-            return (DuplicateGroup > 0 ? "第 " + DuplicateGroup + " 组  ·  " : "") + type + "  ·  " + size;
         } }
+
         public static Photo Temporary(string path) {
             return Temporary(new FileInfo(path));
         }
@@ -77,6 +76,7 @@ namespace FrameShelf {
         static void UpgradeSchema(Database db) {
             string version = db.Run("PRAGMA user_version")[0][0];
             db.Run("CREATE TABLE IF NOT EXISTS move_proof(id TEXT PRIMARY KEY REFERENCES pending(id) ON DELETE CASCADE, digest TEXT NOT NULL)");
+            db.Run("CREATE INDEX IF NOT EXISTS members_by_photo ON members(photo)");
             if (version == "2") return;
             if (version != "0" && version != "1") throw new IOException("图库版本无法识别。");
             // Missing records may share their former path with a newly created file.
@@ -134,7 +134,12 @@ namespace FrameShelf {
         public List<string> Roots(){lock(gate){return db.Run("SELECT path FROM roots ORDER BY path").Select(r=>r[0]).ToList();}}
         public void AddRoot(string path){lock(gate){db.Run("INSERT OR IGNORE INTO roots VALUES(?)",Path.GetFullPath(path));Changed();}}
         public void RemoveRoot(string path){lock(gate){db.Run("DELETE FROM roots WHERE path=?",path);Changed();}}
-        public List<string[]> Albums(){lock(gate){return db.Run("SELECT id,name FROM albums ORDER BY name COLLATE NOCASE");}}
+        public List<string[]> Albums() { lock(gate) {
+            return db.Run("SELECT id,name,(SELECT COUNT(*) FROM members WHERE album=albums.id) FROM albums ORDER BY name COLLATE NOCASE");
+        } }
+        internal string[] GalleryCounts() { lock(gate) {
+            return db.Run("SELECT COUNT(*),COALESCE(SUM(favorite),0) FROM photos")[0];
+        } }
         public string AddAlbum(string name){lock(gate){if(string.IsNullOrWhiteSpace(name))throw new ArgumentException("请输入收藏夹名称。");string id=Guid.NewGuid().ToString("N");db.Run("INSERT INTO albums VALUES(?,?)",id,name.Trim());Changed();return id;}}
         public void RenameAlbum(string id,string name){lock(gate){if(string.IsNullOrWhiteSpace(name))return;db.Run("UPDATE albums SET name=? WHERE id=?",name.Trim(),id);Changed();}}
         public void DeleteAlbum(string id){lock(gate){db.Run("DELETE FROM albums WHERE id=?",id);Changed();}}
@@ -144,9 +149,50 @@ namespace FrameShelf {
                 else db.Run("DELETE FROM members WHERE album=? AND photo=?",album,id);
             }
         });Changed();}}
-        public void Favorite(IEnumerable<string> ids,bool value){lock(gate){db.Transaction(delegate{
-            foreach(string id in ids){db.Run("UPDATE photos SET favorite=? WHERE id=?",value?1:0,id);if(!value)db.Run("DELETE FROM members WHERE photo=?",id);}
-        });Changed();}}
+        internal sealed class FavoriteChange {
+            internal readonly bool Added;
+            internal readonly Dictionary<string, string[]> Albums = new Dictionary<string, string[]>();
+            internal FavoriteChange(bool added) { Added = added; }
+        }
+
+        internal FavoriteChange Favorite(IEnumerable<string> ids, bool add) {
+            lock (gate) {
+                var change = new FavoriteChange(add);
+                db.Transaction(() => {
+                    foreach (string id in ids) {
+                        // A mixed selection may contain favorites that should survive Undo.
+                        if (db.Run("SELECT 1 FROM photos WHERE id=? AND favorite=?", id, add ? 0 : 1).Count == 0) continue;
+                        change.Albums[id] = add ? Array.Empty<string>() :
+                            db.Run("SELECT album FROM members WHERE photo=?", id).Select(r => r[0]).ToArray();
+                        db.Run("UPDATE photos SET favorite=? WHERE id=?", add ? 1 : 0, id);
+                        if (!add) db.Run("DELETE FROM members WHERE photo=?", id);
+                    }
+                });
+                if (change.Albums.Count > 0) Changed();
+                return change;
+            }
+        }
+
+        internal bool UndoFavorite(FavoriteChange change) {
+            lock (gate) {
+                bool applied = false;
+                db.Transaction(() => {
+                    // Avoid overwriting a newer favorite or album edit made in another window.
+                    foreach (string id in change.Albums.Keys) {
+                        if (db.Run("SELECT 1 FROM photos WHERE id=? AND favorite=? AND NOT EXISTS " +
+                            "(SELECT 1 FROM members WHERE photo=photos.id)", id, change.Added ? 1 : 0).Count == 0) return;
+                    }
+                    foreach (var entry in change.Albums) {
+                        db.Run("UPDATE photos SET favorite=? WHERE id=?", change.Added ? 0 : 1, entry.Key);
+                        foreach (string album in entry.Value)
+                            db.Run("INSERT INTO members(album,photo) SELECT id,? FROM albums WHERE id=?", entry.Key, album);
+                    }
+                    applied = true;
+                });
+                if (applied) Changed();
+                return applied;
+            }
+        }
         public void GroupMany(IEnumerable<string> albums,IEnumerable<string> ids){lock(gate){db.Transaction(delegate{
             foreach(string id in ids){
                 db.Run("UPDATE photos SET favorite=1 WHERE id=?",id);

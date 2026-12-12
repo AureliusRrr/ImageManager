@@ -135,7 +135,7 @@ namespace FrameShelf {
             };
             refreshPaths();
             var sources = new WrapPanel();
-            var add = new Button { Name = "AddScanDirectory", Content = "添加目录" };
+            var add = new Button { Name = "AddScanDirectory", Content = "添加目录", Style = (Style)Application.Current.FindResource("PrimaryButton") };
             var remove = new Button { Content = "停止扫描", Margin = new Thickness(8,0,0,0), IsEnabled = false };
             var scan = new Button { Content = "重新扫描", Margin = new Thickness(8,0,0,0) };
             sources.Children.Add(add); sources.Children.Add(remove); sources.Children.Add(scan); panel.Children.Add(sources);

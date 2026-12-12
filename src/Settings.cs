@@ -18,6 +18,7 @@ namespace FrameShelf {
         string galleryPageBeforeSettings, galleryAnchorBeforeSettings;
         double? galleryOffsetBeforeSettings;
         double galleryTileWidthBeforeSettings;
+        bool galleryPhotosOnlyBeforeSettings;
         int galleryColumnsBeforeSettings, galleryFirstIndexBeforeSettings;
         bool SettingsOpen { get { return settingsNav != null; } }
 
@@ -31,7 +32,7 @@ namespace FrameShelf {
             }
             var layout = new Grid { Name = "SettingsLayout" };
             layout.SetResourceReference(Panel.BackgroundProperty, "Base");
-            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(184) });
+            layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(218) });
             layout.ColumnDefinitions.Add(new ColumnDefinition());
             KeyboardNavigation.SetTabNavigation(layout, KeyboardNavigationMode.Cycle);
             layout.KeyDown += (s,e) => {
@@ -41,20 +42,23 @@ namespace FrameShelf {
                 e.Handled = true;
             };
 
-            var sidebar = new DockPanel { Margin = new Thickness(13,18,13,12) };
+            layout.SizeChanged += (s,e) => {
+                if (e.WidthChanged) layout.ColumnDefinitions[0].Width = new GridLength(e.NewSize.Width < 930 ? 168 : 218);
+            };
+            var sidebar = new DockPanel { Margin = new Thickness(10,13,10,12) };
             var left = new Border { Child = sidebar, BorderThickness = new Thickness(0,0,1,0) };
             left.SetResourceReference(Border.BackgroundProperty, "Side");
             left.SetResourceReference(Border.BorderBrushProperty, "Edge");
             layout.Children.Add(left);
 
             var back = new Button { Name = "SettingsBack", Margin = new Thickness(0,0,0,14) };
-            Theme.Nav(back, "\uE72B", "返回", false);
+            Theme.Nav(back, Theme.Back, "返回", false);
             AutomationProperties.SetName(back, "返回上一页");
             back.ToolTip = "返回上一页 (Esc)";
             DockPanel.SetDock(back, Dock.Top); sidebar.Children.Add(back);
             back.Click += (s,e) => CloseSettings();
 
-            var title = new TextBlock { Text = "设置", FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(7,0,0,16) };
+            var title = new TextBlock { Text = "设置", FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(12,4,0,12) };
             Theme.SetHeadingText(title);
             DockPanel.SetDock(title, Dock.Top); sidebar.Children.Add(title);
 
@@ -63,7 +67,13 @@ namespace FrameShelf {
             AutomationProperties.SetName(nav, "设置分类");
             sidebar.Children.Add(nav);
             string[] labels = { "外观", "图库", "备份与恢复", "更新", "关于帧集" };
-            string[] symbols = { "\uE790", "\uE8B9", "\uE74E", "\uE72C", "\uE946" };
+            string[] symbols = {
+                "M10,2 A8,8 0 1 1 9.99,2 M10,2 A8,8 0 0 0 10,18 Z M10,2 V18 M7,6 V14 M4.5,9 V11",
+                Theme.Folder,
+                "M3,9 A7.2,7.2 0 1 1 4,14 M3,4.5 V9 H7.5 M10,5.8 V10 L13,12",
+                "M3,9 A7,7 0 0 1 15,5 L17,7 M17,3 V7 H13 M17,11 A7,7 0 0 1 5,15 L3,13 M3,17 V13 H7",
+                "M10,2 A8,8 0 1 1 9.99,2 M10,9 V14 M10,5.8 V6.1"
+            };
             string[] details = {
                 "调整界面主题、缩略图大小和大图浏览方式。",
                 "管理帧集收录图片的位置。",
@@ -73,20 +83,21 @@ namespace FrameShelf {
             };
             for (int i = 0; i < labels.Length; i++) {
                 var row = new DockPanel();
-                var icon = new TextBlock { Text = symbols[i], Width = 26, FontFamily = new FontFamily("Segoe MDL2 Assets") };
+                var icon = Theme.Icon(symbols[i]);
+                icon.Margin = new Thickness(0,0,10,0);
                 DockPanel.SetDock(icon, Dock.Left); row.Children.Add(icon);
-                row.Children.Add(new TextBlock { Text = labels[i] });
+                row.Children.Add(new TextBlock { Text = labels[i], FontSize = 14, VerticalAlignment = VerticalAlignment.Center });
                 var item = new ListBoxItem { Content = row };
                 AutomationProperties.SetName(item, labels[i]);
                 nav.Items.Add(item);
             }
 
-            var header = new TextBlock { Name = "SettingsHeading", FontSize = 28, FontWeight = FontWeights.SemiBold };
+            var header = new TextBlock { Name = "SettingsHeading", FontSize = 24, FontWeight = FontWeights.SemiBold };
             Theme.SetHeadingText(header);
-            var intro = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,5,0,22) };
+            var intro = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,6,0,30) };
             intro.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             var body = new ContentControl { Name = "SettingsBody", HorizontalContentAlignment = HorizontalAlignment.Stretch };
-            var surface = new StackPanel { Margin = new Thickness(30,23,28,22) };
+            var surface = new StackPanel { Margin = new Thickness(26,29,26,26), MaxWidth = 810 };
             surface.Children.Add(header); surface.Children.Add(intro); surface.Children.Add(body);
             var scroller = new ScrollViewer { Content = surface, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             Grid.SetColumn(scroller, 1); layout.Children.Add(scroller);
@@ -112,6 +123,7 @@ namespace FrameShelf {
             galleryColumnsBeforeSettings = tiles?.ColumnCount ?? 0;
             galleryFirstIndexBeforeSettings = tiles?.FirstIndex ?? -1;
             galleryTileWidthBeforeSettings = Tiles.GetTileWidth(gallery);
+            galleryPhotosOnlyBeforeSettings = Tiles.GetPhotosOnly(gallery);
             gallerySelectionBeforeSettings = new HashSet<string>(gallery.SelectedItems.OfType<Photo>().Select(photo => photo.Id));
             galleryAnchorBeforeSettings = CurrentAnchor();
             galleryPageBeforeSettings = page;
@@ -145,6 +157,7 @@ namespace FrameShelf {
             var previousAnchor = galleryAnchorBeforeSettings;
             var previousOffset = galleryOffsetBeforeSettings;
             var previousTileWidth = galleryTileWidthBeforeSettings;
+            var previousPhotosOnly = galleryPhotosOnlyBeforeSettings;
             var previousColumns = galleryColumnsBeforeSettings;
             var previousFirstIndex = galleryFirstIndexBeforeSettings;
             gallerySelectionBeforeSettings = null;
@@ -170,7 +183,7 @@ namespace FrameShelf {
                     if (tiles == null) return;
                     int index = photos.FindIndex(photo => photo.Id == previousAnchor);
                     if (tiles.ColumnCount == previousColumns && Tiles.GetTileWidth(gallery) == previousTileWidth &&
-                        (index < 0 || index == previousFirstIndex))
+                        Tiles.GetPhotosOnly(gallery) == previousPhotosOnly && (index < 0 || index == previousFirstIndex))
                         tiles.SetVerticalOffset(previousOffset.Value);
                     else if (index >= 0) tiles.AlignIndex(index);
                 }
@@ -183,9 +196,9 @@ namespace FrameShelf {
             var details = new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,4,0,12) };
             details.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             content.Children.Add(details); content.Children.Add(controls);
-            var card = new Border { Child = content, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(16), Margin = new Thickness(0,0,0,10) };
-            card.SetResourceReference(Border.BackgroundProperty, "Surface");
+            var card = new Border { Child = content, BorderThickness = new Thickness(0,1,0,0),
+                Padding = new Thickness(0,20,0,14), Margin = new Thickness(0,0,0,10) };
+            card.SetResourceReference(Border.BackgroundProperty, "Base");
             card.SetResourceReference(Border.BorderBrushProperty, "Edge");
             return card;
         }
@@ -198,12 +211,66 @@ namespace FrameShelf {
             Theme.ApplyFrame(this, position >= 0 && !SettingsOpen);
         }
 
+        static FrameworkElement AppearanceRow(string title, string detail, FrameworkElement control) {
+            var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0,0,18,0) };
+            label.Children.Add(new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeights.SemiBold });
+            var hint = new TextBlock { Text = detail, FontSize = 13, Margin = new Thickness(0,5,0,0), TextWrapping = TextWrapping.Wrap };
+            hint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            label.Children.Add(hint);
+            control.VerticalAlignment = VerticalAlignment.Center;
+            control.HorizontalAlignment = HorizontalAlignment.Right;
+            DockPanel.SetDock(control, Dock.Right);
+            var row = new DockPanel();
+            row.Children.Add(control);
+            row.Children.Add(label);
+            var separator = new Border { Child = row, Padding = new Thickness(0,19,0,19), BorderThickness = new Thickness(0,1,0,0) };
+            separator.SetResourceReference(Border.BorderBrushProperty, "Edge");
+            return separator;
+        }
+
+        static FrameworkElement ThemePreview(int mode, string name) {
+            var item = new StackPanel { Margin = new Thickness(6,7,6,5), Width = 90 };
+            // The miniature depicts the sidebar, header and photo grid, with split colors for system mode.
+            var preview = new Grid { Height = 54, ClipToBounds = true };
+            for (int i = 0; i < 2; i++) {
+                bool dark = i == 1;
+                if ((mode == 1 && dark) || (mode == 2 && !dark)) continue;
+                var sample = new Grid { Background = dark ? Brushes.Black : Brushes.White };
+                var shade = dark ? Brushes.DimGray : Brushes.LightGray;
+                var ink = dark ? Brushes.White : Brushes.Black;
+                sample.Children.Add(new Border { Width = 22, HorizontalAlignment = HorizontalAlignment.Left, Background = shade, Opacity = .5 });
+                sample.Children.Add(new Border { Background = ink, Width = 9, Height = 3, CornerRadius = new CornerRadius(1.5),
+                    HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(6,8,0,0) });
+                sample.Children.Add(new Border { Background = ink, Width = 25, Height = 3, CornerRadius = new CornerRadius(1.5),
+                    HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(28,8,0,0) });
+                var cells = new UniformGrid { Rows = 2, Columns = 3, Margin = new Thickness(26,15,4,4) };
+                for (int k = 0; k < 6; k++) cells.Children.Add(new Border { Background = shade,
+                    Margin = new Thickness(1.5), CornerRadius = new CornerRadius(2), Opacity = k % 3 == 1 ? .52 : .85 });
+                sample.Children.Add(cells);
+                if (mode == 0) sample.Clip = Geometry.Parse(dark ? "M56,0 H90 V54 H34Z" : "M0,0 H56 L34,54 H0Z");
+                preview.Children.Add(sample);
+            }
+            preview.Clip = new RectangleGeometry(new Rect(0,0,90,54), 6, 6);
+            item.Children.Add(preview);
+            item.Children.Add(new TextBlock { Text = name, FontSize = 13, Margin = new Thickness(0,7,0,0),
+                HorizontalAlignment = HorizontalAlignment.Center });
+            return item;
+        }
+
         UIElement SettingsAppearance() {
             var panel = new StackPanel();
             string[] choices = { "system", "light", "dark" };
-            var appearance = new ComboBox { Name = "AppearanceTheme", Width = 176, HorizontalAlignment = HorizontalAlignment.Left,
-                ItemsSource = new[] { "跟随系统", "浅色", "深色" }, SelectedIndex = Math.Max(0, Array.IndexOf(choices, library.Pref("appearanceTheme"))) };
+            string[] labels = { "跟随系统", "浅色", "深色" };
+            var appearance = new ListBox { Name = "AppearanceTheme", HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0,12,0,22), Style = (Style)Application.Current.FindResource("Segments") };
             AutomationProperties.SetName(appearance, "应用主题");
+            for (int index = 0; index < labels.Length; index++) {
+                var option = new ListBoxItem { Content = ThemePreview(index, labels[index]) };
+                AutomationProperties.SetName(option, labels[index]);
+                appearance.Items.Add(option);
+            }
+            appearance.SelectedIndex = Math.Max(0, Array.IndexOf(choices, library.Pref("appearanceTheme")));
+            KeepChoice(appearance);
             appearance.SelectionChanged += (s,e) => {
                 if (appearance.SelectedIndex < 0) return;
                 ReportErrors(() => {
@@ -211,23 +278,37 @@ namespace FrameShelf {
                     ApplyAppearance();
                 });
             };
-            panel.Children.Add(SettingsCard("应用主题", "可跟随 Windows，也可固定浅色或深色。启用 Windows 对比度主题时优先使用系统配色。", appearance));
+            panel.Children.Add(new TextBlock { Text = "应用主题", FontSize = 14, FontWeight = FontWeights.SemiBold });
+            panel.Children.Add(appearance);
 
-            var galleryDensity = Find<ComboBox>("Density");
-            var density = new ComboBox { Name = "AppearanceDensity", Width = 176, HorizontalAlignment = HorizontalAlignment.Left,
-                ItemsSource = new[] { "紧凑", "标准", "宽松" }, SelectedIndex = galleryDensity.SelectedIndex };
+            var galleryDensity = Find<ListBox>("Density");
+            var density = new ListBox { Name = "AppearanceDensity", Width = 224, Style = (Style)Application.Current.FindResource("Segments") };
+            AddDensityChoices(density, true);
+            density.SelectedIndex = galleryDensity.SelectedIndex;
             AutomationProperties.SetName(density, "图库缩略图大小");
             density.SelectionChanged += (s,e) => { if (density.SelectedIndex >= 0) galleryDensity.SelectedIndex = density.SelectedIndex; };
-            panel.Children.Add(SettingsCard("缩略图大小", "紧凑可显示更多图片；宽松更适合快速挑图。", density));
+            panel.Children.Add(AppearanceRow("缩略图大小", "调整每行显示的图片数量。", density));
 
-            var strip = new CheckBox { Name = "AppearanceFilm", Content = "显示底部缩略图条", IsChecked = ShowViewerFilm };
+            var only = Find<CheckBox>("PhotosOnly");
+            var captions = new CheckBox { Name = "AppearanceCaptions", IsChecked = only.IsChecked != true,
+                Style = (Style)Application.Current.FindResource("PreferenceSwitch") };
+            AutomationProperties.SetName(captions, "显示文件信息");
+            RoutedEventHandler toggleCaptions = (s,e) => only.IsChecked = captions.IsChecked != true;
+            captions.Checked += toggleCaptions;
+            captions.Unchecked += toggleCaptions;
+            panel.Children.Add(AppearanceRow("显示文件信息", "在图片下方显示文件名和大小。", captions));
+
+            var strip = new CheckBox { Name = "AppearanceFilm", IsChecked = ShowViewerFilm,
+                Style = (Style)Application.Current.FindResource("PreferenceSwitch") };
+            AutomationProperties.SetName(strip, "底部缩略图条");
             RoutedEventHandler filmChanged = (s,e) => ReportErrors(() => {
                 library.SetPref("viewerFilm", strip.IsChecked == true ? "1" : "0");
                 film.Visibility = !fullscreenViewer && ShowViewerFilm ? Visibility.Visible : Visibility.Collapsed;
             });
             strip.Checked += filmChanged; strip.Unchecked += filmChanged;
-            panel.Children.Add(SettingsCard("大图浏览", "隐藏缩略图条可留出更多画面；仍可用左右箭头切图。", strip));
+            panel.Children.Add(AppearanceRow("底部缩略图条", "在大图下方预览和切换相邻图片。", strip));
             return panel;
         }
+
     }
 }

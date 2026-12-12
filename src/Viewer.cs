@@ -20,7 +20,41 @@ namespace FrameShelf {
         bool detailFailed;
         readonly HashSet<Task<List<Photo>>> siblingWorkers = new HashSet<Task<List<Photo>>>();
 
-        bool fullscreenViewer, actualPixels;
+        bool fullscreenViewer, actualPixels, infoBeforeFullscreen;
+
+        void ToggleImageInfo() {
+            if (Current == null) return;
+            SetImageInfo(!Find<Border>("InfoPanel").IsVisible);
+            stage.Focus();
+        }
+
+        void SetImageInfo(bool visible) {
+            var panel = Find<Border>("InfoPanel");
+            panel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            var toggle = Find<Button>("ImageInfo");
+            toggle.SetResourceReference(BackgroundProperty, visible ? "ViewerTint" : "ViewerControl");
+            toggle.ToolTip = visible ? "关闭信息栏 (I)" : "图片信息 (I)";
+            if (visible) UpdateImageInfo();
+        }
+
+        void UpdateImageInfo() {
+            var photo = Current;
+            if (photo == null || Find<Border>("InfoPanel").Visibility != Visibility.Visible) return;
+            var path = Find<TextBlock>("InfoPath");
+            if (path.Text != photo.FilePath) {
+                Find<Button>("InfoCopy").Content = "复制路径";
+                Find<ScrollViewer>("InfoScroll").ScrollToTop();
+            }
+            path.Text = photo.FilePath;
+            Find<TextBlock>("InfoName").Text = photo.Name;
+            Find<TextBlock>("InfoType").Text = Path.GetExtension(photo.Name).TrimStart('.').ToUpperInvariant();
+            Find<TextBlock>("InfoSize").Text = photo.FileSize;
+            Find<TextBlock>("InfoDimensions").Text = originalPixelSize.Width > 0
+                ? (int)originalPixelSize.Width + " × " + (int)originalPixelSize.Height + " 像素" : "—";
+            Find<TextBlock>("InfoModified").Text = photo.Stamp > 0 && photo.Stamp <= DateTime.MaxValue.Ticks
+                ? new DateTime(photo.Stamp, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "—";
+            Find<Button>("InfoReveal").IsEnabled = !photo.Missing;
+        }
         WindowState windowStateBeforeViewer;
         WindowStyle windowStyleBeforeViewer;
         ResizeMode resizeModeBeforeViewer;
@@ -43,6 +77,8 @@ namespace FrameShelf {
                 ResizeMode = resizeModeBeforeViewer;
                 WindowState = windowStateBeforeViewer;
             }
+            if (fullscreen) infoBeforeFullscreen = Find<Border>("InfoPanel").IsVisible;
+            SetImageInfo(!fullscreen && infoBeforeFullscreen);
             fullscreenViewer = fullscreen;
             film.Visibility = !fullscreen && ShowViewerFilm ? Visibility.Visible : Visibility.Collapsed;
             if (film.IsVisible && Current != null) film.ScrollIntoView(Current);
@@ -70,7 +106,7 @@ namespace FrameShelf {
             return dialog.ShowDialog(this) == true ? dialog.FileName : null;
         }
 
-        bool CanOpenImage { get { return !SettingsOpen && !closing && !batchActive && !restoring && !loadingFavorite; } }
+        bool CanOpenImage { get { return !SettingsOpen && !CommandsOpen && !closing && !batchActive && !restoring && !loadingFavorite; } }
 
         void OpenImage() {
             if (!CanOpenImage) return;
@@ -181,6 +217,7 @@ namespace FrameShelf {
         void CloseViewer() {
             if (position < 0 || loadingFavorite) return;
             SetViewerFullscreen(false);
+            SetImageInfo(false);
             pictureRequest?.Cancel();
             siblingRequest?.Cancel();
             var target = Current;
@@ -276,7 +313,7 @@ namespace FrameShelf {
             settingFilm = false;
             ResetZoom();
             full.Source = null;
-            Find<Button>("ActualPixels").IsEnabled = false;
+            Find<Button>("ZoomIn").IsEnabled = Find<Button>("ZoomOut").IsEnabled = Find<Button>("ActualPixels").IsEnabled = false;
             Find<StackPanel>("ImageError").Visibility = Visibility.Visible;
             Find<Button>("Locate").Visibility = Visibility.Collapsed;
             Find<TextBlock>("ErrorText").Text = "正在读取图片…";
@@ -293,7 +330,7 @@ namespace FrameShelf {
                 if (version != loadVersion || closing) return;
                 originalPixelSize = size;
                 full.Source = bitmap;
-                Find<Button>("ActualPixels").IsEnabled = true;
+                Find<Button>("ZoomIn").IsEnabled = Find<Button>("ZoomOut").IsEnabled = Find<Button>("ActualPixels").IsEnabled = true;
                 Find<StackPanel>("ImageError").Visibility = Visibility.Collapsed;
                 UpdateViewerPosition();
             } catch (OperationCanceledException) { }
@@ -344,6 +381,7 @@ namespace FrameShelf {
         }
 
         void UpdateViewerPosition() {
+            UpdateImageInfo();
             var label = (position + 1) + " / " + sequence.Count;
             if (originalPixelSize.Width > 0) label += "  ·  " + (int)originalPixelSize.Width + " × " + (int)originalPixelSize.Height;
             var index = Find<TextBlock>("ImageIndex");
@@ -398,11 +436,18 @@ namespace FrameShelf {
 
         void HandleKeys(object sender, KeyEventArgs e) {
             if (SettingsOpen) return;
+            if (CommandsOpen) { HandleCommandKey(e); return; }
+            if (position < 0 && e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control) {
+                if (!e.IsRepeat) ReportErrors(OpenCommands);
+                e.Handled = true;
+                return;
+            }
             if (position >= 0) {
                 if (e.Key == Key.Escape) {
                     if (fullscreenViewer) SetViewerFullscreen(false);
                     else CloseViewer();
                 }
+                else if (e.Key == Key.I && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleImageInfo(); }
                 else if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleViewerFullscreen(); }
                 else if (e.Key == Key.Left) Step(-1);
                 else if (e.Key == Key.Right) Step(1);
@@ -416,6 +461,11 @@ namespace FrameShelf {
                     ZoomBy(e.Key == Key.Add || e.Key == Key.OemPlus ? 1 : -1, 0, 0);
                 }
                 else return;
+            } else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && lastFavorite != null &&
+                !(Keyboard.FocusedElement is TextBox)) {
+                if (!e.IsRepeat) ReportErrors(UndoLastFavorite);
+            } else if (e.Key == Key.B && Keyboard.Modifiers == ModifierKeys.Control) {
+                if (!e.IsRepeat) ReportErrors(TogglePanel);
             } else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) {
                 searchBox.Focus();
                 searchBox.SelectAll();

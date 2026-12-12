@@ -55,34 +55,35 @@ namespace FrameShelf {
                 @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1)) == 0;
 
             var resources = Application.Current.Resources;
-            Set(resources, "Base", "#FAFAFC", "#111216");
-            Set(resources, "Side", "#F1F2F5", "#1B1D22");
-            Set(resources, "Surface", "#FFFFFF", "#1B1D22");
-            Set(resources, "Ink", "#111216", "#FAFAFC");
-            Set(resources, "Muted", "#5B626D", "#B8BDC7");
-            Set(resources, "Edge", "#DBDFE6", "#373B45");
-            Set(resources, "Well", "#E7EAF0", "#272A31");
-            Set(resources, "Hover", "#E9EDF4", "#272A31");
-            Set(resources, "Accent", "#2859B8", "#A9C5FF");
-            Set(resources, "Tint", "#E6EEFE", "#263D64");
-            Set(resources, "PrimaryHover", "#204995", "#C5D8FF");
-            Set(resources, "OnAccent", "#FAFAFC", "#111216");
-            Set(resources, "StatusInk", "#1C6C66", "#5ABDAC");
-            Set(resources, "WarningInk", "#904310", "#FED3AF");
-            Set(resources, "WarningSurface", "#FFE7CE", "#48200D");
-            Set(resources, "ScrollTrack", "#F1F2F5", "#1B1D22");
-            Set(resources, "ScrollThumb", "#B8BDC7", "#575E6E");
-            Set(resources, "ScrollThumbHover", "#848995", "#848995");
-
+            // Keep the canvas neutral so the photographs carry the color.
+            Set(resources, "Base", "#FFFFFF", "#1C1C1C");
+            Set(resources, "Side", "#F6F6F6", "#151515");
+            Set(resources, "Surface", "#FFFFFF", "#292929");
+            Set(resources, "Ink", "#202020", "#F2F2F2");
+            Set(resources, "Muted", "#676767", "#ACACAC");
+            Set(resources, "Edge", "#E7E7E7", "#363636");
+            Set(resources, "Well", "#F3F3F3", "#262626");
+            Set(resources, "Hover", "#ECECEC", "#303030");
+            Set(resources, "Accent", "#202020", "#F2F2F2");
+            Set(resources, "Tint", "#E7E7E7", "#343434");
+            Set(resources, "PrimaryHover", "#404040", "#D8D8D8");
+            Set(resources, "OnAccent", "#FFFFFF", "#171717");
+            Set(resources, "Focus", "#1666C5", "#87B8FF");
+            Set(resources, "StatusInk", "#156956", "#7CD9BE");
+            Set(resources, "WarningInk", "#A23720", "#FFBD9F");
+            Set(resources, "WarningSurface", "#FCEDE7", "#46271E");
+            Set(resources, "ScrollTrack", "#00FFFFFF", "#00000000");
+            Set(resources, "ScrollThumb", "#C9C9C9", "#505050");
+            Set(resources, "ScrollThumbHover", "#868686", "#828282");
             // A near-opaque surface keeps labels legible over bright or busy images.
-            Set(resources, "MenuGlass", "#FAFFFFFF", "#FA25272D");
-            Set(resources, "MenuEdge", "#CBD3DF", "#555B68");
-            Set(resources, "MenuDivider", "#DFE4EB", "#40454F");
-            Set(resources, "MenuInk", "#151821", "#FAFAFC");
-            Set(resources, "MenuMuted", "#586273", "#B8BDC7");
-            Set(resources, "MenuDisabled", "#677184", "#929BAB");
-            Set(resources, "MenuHighlight", "#E6EEFE", "#39465D");
-            Set(resources, "MenuHighlightInk", "#172D55", "#FAFAFC");
+            Set(resources, "MenuGlass", "#FFFFFF", "#292929");
+            Set(resources, "MenuEdge", "#DEDEDE", "#434343");
+            Set(resources, "MenuDivider", "#ECECEC", "#404040");
+            Set(resources, "MenuInk", "#202020", "#F2F2F2");
+            Set(resources, "MenuMuted", "#616161", "#B8B8B8");
+            Set(resources, "MenuDisabled", "#767676", "#999999");
+            Set(resources, "MenuHighlight", "#F1F1F1", "#3A3A3A");
+            Set(resources, "MenuHighlightInk", "#151515", "#FFFFFF");
             var menuShadow = new DropShadowEffect {
                 Color = Colors.Black, BlurRadius = 9, ShadowDepth = 2,
                 Direction = 270, Opacity = HighContrast || !SystemParameters.DropShadow ? 0 : Dark ? .38 : .19
@@ -90,22 +91,23 @@ namespace FrameShelf {
             menuShadow.Freeze();
             resources["MenuShadow"] = menuShadow;
 
-            Set(resources, "FavoriteBadge", "#A44331");
-            Set(resources, "FavoriteBadgeInk", "#FAFAFC");
-            resources["ViewerScrollTrackColor"] = Color.FromRgb(27,29,34);
-            resources["ViewerScrollThumbColor"] = Color.FromRgb(87,94,110);
-            Set(resources, "ViewerGlass", "#D9272A31");
-            Set(resources, "ViewerGlassEdge", "#A6757F92");
-            Set(resources, "ViewerBase", "#111216");
-            Set(resources, "ViewerSurface", "#1B1D22");
-            Set(resources, "ViewerControl", "#272A31");
-            Set(resources, "ViewerEdge", "#373B45");
-            Set(resources, "ViewerHover", "#353A44");
-            Set(resources, "ViewerInk", "#FAFAFC");
-            Set(resources, "ViewerMuted", "#B8BDC7");
-            Set(resources, "ViewerAccent", "#A9C5FF");
-            Set(resources, "ViewerTint", "#263D64");
-
+            Set(resources, "FavoriteBadge", "#F5FFFFFF");
+            Set(resources, "FavoriteBadgeInk", "#DD405C");
+            Set(resources, "Overlay", "#B0202020");
+            Set(resources, "OverlayInk", "#FFFFFF");
+            resources["ViewerScrollTrackColor"] = Colors.Transparent;
+            resources["ViewerScrollThumbColor"] = Color.FromRgb(76,76,76);
+            Set(resources, "ViewerGlass", "#B8262626");
+            Set(resources, "ViewerGlassEdge", "#44FFFFFF");
+            Set(resources, "ViewerBase", "#101010");
+            Set(resources, "ViewerSurface", "#191919");
+            Set(resources, "ViewerControl", "#292929");
+            Set(resources, "ViewerEdge", "#383838");
+            Set(resources, "ViewerHover", "#404040");
+            Set(resources, "ViewerInk", "#F5F5F5");
+            Set(resources, "ViewerMuted", "#B0B0B0");
+            Set(resources, "ViewerAccent", "#FFFFFF");
+            Set(resources, "ViewerTint", "#464646");
             if (HighContrast) {
                 // Use the actual user-selected contrast scheme, not a dark theme look-alike.
                 UseSystemBrush(resources, SystemColors.WindowBrush, "Base", "Side", "Surface", "Well", "Tint", "WarningSurface",
@@ -113,8 +115,8 @@ namespace FrameShelf {
                 UseSystemBrush(resources, SystemColors.WindowTextBrush, "Ink", "Muted", "Edge", "ScrollThumb", "ViewerInk",
                     "ViewerMuted", "ViewerEdge", "ViewerGlassEdge", "StatusInk", "WarningInk");
                 UseSystemBrush(resources, SystemColors.ControlBrush, "Hover", "ViewerHover");
-                UseSystemBrush(resources, SystemColors.HighlightBrush, "Accent", "PrimaryHover", "ViewerAccent", "ScrollThumbHover", "FavoriteBadge");
-                UseSystemBrush(resources, SystemColors.HighlightTextBrush, "OnAccent", "FavoriteBadgeInk");
+                UseSystemBrush(resources, SystemColors.HighlightBrush, "Accent", "PrimaryHover", "ViewerAccent", "ScrollThumbHover", "FavoriteBadge", "Focus", "Overlay");
+                UseSystemBrush(resources, SystemColors.HighlightTextBrush, "OnAccent", "FavoriteBadgeInk", "OverlayInk");
                 UseSystemBrush(resources, SystemColors.MenuBrush, "MenuGlass");
                 UseSystemBrush(resources, SystemColors.MenuTextBrush, "MenuInk", "MenuMuted", "MenuEdge", "MenuDivider");
                 UseSystemBrush(resources, SystemColors.GrayTextBrush, "MenuDisabled");
@@ -174,16 +176,43 @@ namespace FrameShelf {
             DwmSetWindowAttribute(window, attribute, ref colorRef, sizeof(int));
         }
 
-        public static void Nav(Button button, string glyph, string label, bool selected) {
-            var row = new DockPanel();
-            var icon = new TextBlock {
-                Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"),
-                FontSize = 15, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 11, 0)
+        // Icons share a 20-unit drawing grid with the toolbar, including on machines
+        // that do not have the newer Windows symbol fonts installed.
+        internal const string Clock = "M10,2 A8,8 0 1 1 9.99,2 M10,5.3 V10 L13,12";
+        internal const string Heart = "M10,17 C8,15.5 2,11.2 2,6.9 C2,2.3 7.4,1.1 10,5 C12.6,1.1 18,2.3 18,6.9 C18,11.2 12,15.5 10,17Z";
+        internal const string Folder = "M2,5 Q2,3 4,3 H8 L10.5,5.5 H16 Q18,5.5 18,7.5 V14.5 Q18,16.5 16,16.5 H4 Q2,16.5 2,14.5Z M2,8 H18";
+        internal const string Album = "M4,6 Q4,4 6,4 H15 Q17,4 17,6 V15 Q17,17 15,17 H6 Q4,17 4,15Z M7,1.5 H14 M4,13 L8,9 L11,12 L13,10 L17,14 M13,7.5 h.3";
+        internal const string Photo = "M2,5 Q2,3 4,3 H16 Q18,3 18,5 V15 Q18,17 16,17 H4 Q2,17 2,15Z M2,13 L7,8 L13,14 M11,12 L14,9 L18,13 M13,6.5 h.3";
+        internal const string Gear = "M8,2 L8.5,1.5 H11.5 L12.2,3.6 L14,4.5 L16.1,4.2 L17.9,7.2 L16.4,9 V11 L17.9,12.8 L16.1,15.8 L14,15.5 L12.2,16.4 L11.5,18.5 H8.5 L7.8,16.4 L6,15.5 L3.9,15.8 L2.1,12.8 L3.6,11 V9 L2.1,7.2 L3.9,4.2 L6,4.5 L7.8,3.6 Z M10,6.9 A3.1,3.1 0 1 1 9.99,6.9";
+        internal const string Back = "M17,10 H3 M9,4 L3,10 L9,16";
+        internal static FrameworkElement Icon(string geometry) {
+            var canvas = new Canvas { Width = 20, Height = 20, VerticalAlignment = VerticalAlignment.Center };
+            var path = new System.Windows.Shapes.Path {
+                Data = Geometry.Parse(geometry), StrokeThickness = 1.55,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round
             };
+            path.SetBinding(System.Windows.Shapes.Shape.StrokeProperty, new System.Windows.Data.Binding {
+                Path = new PropertyPath(TextBlock.ForegroundProperty), Source = canvas
+            });
+            canvas.Children.Add(path);
+            return canvas;
+        }
+
+        public static void Nav(Button button, string glyph, string label, bool selected, string suffix = null) {
+            var row = new DockPanel();
+            var icon = Icon(glyph);
+            icon.Margin = new Thickness(0, 0, 10, 0);
             DockPanel.SetDock(icon, Dock.Left);
             row.Children.Add(icon);
+            if (suffix != null) {
+                var count = new TextBlock { Text = suffix, FontSize = 12, Margin = new Thickness(5,0,0,0),
+                    VerticalAlignment = VerticalAlignment.Center };
+                count.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                DockPanel.SetDock(count, Dock.Right);
+                row.Children.Add(count);
+            }
             row.Children.Add(new TextBlock {
-                Text = label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+                Text = label, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
                 FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal
             });
             button.Style = (Style)Application.Current.FindResource("NavigationButton");
