@@ -789,6 +789,9 @@ namespace FrameShelf {
             Assert(((TextBlock)shell.FindName("ImageName")).Text == photo.Name, "the selected photo opens");
             await Capture(w, "viewer");
             await CheckFullscreen(w, shell);
+            await CheckActualDrag(w, () => (Grid)shell.FindName("CanvasArea"),
+                canvas => new Point(canvas.ActualWidth / 2, canvas.ActualHeight / 2),
+                new[] { photo.FilePath }, "native fitted-image drag");
             var heart = (Button)shell.FindName("Heart");
             Click(heart);
             await WaitFor(() => library.ByPath(photo.FilePath)?.Favorite == true && heart.IsEnabled, "favorite updates");
@@ -902,9 +905,9 @@ namespace FrameShelf {
         static void MovePointer(ScreenPoint point) {
             Assert(SetCursorPos(point.X, point.Y), "interactive Windows desktop permits pointer movement");
         }
-        static async Task CheckActualDrag(ListBox gallery, Photo[] photos) {
+        static async Task CheckActualDrag(Window owner, Func<FrameworkElement> source, Func<FrameworkElement, Point> anchor,
+            string[] paths, string label, Func<bool> retained = null) {
             if (Environment.GetEnvironmentVariable("FRAMESHELF_TEST_NATIVE_DRAG") != "1") return;
-            var owner = Window.GetWindow(gallery);
             var area = SystemParameters.WorkArea;
             var previous = new Rect(owner.Left, owner.Top, owner.Width, owner.Height);
             Assert(area.Width >= owner.MinWidth + 170 && area.Height >= owner.MinHeight, "interactive desktop fits two windows");
@@ -912,9 +915,8 @@ namespace FrameShelf {
             var second = new Window { Left = area.Right - 154, Top = area.Top + 150, Width = 150, Height = 220,
                 ShowInTaskbar = false, ShowActivated = false, Topmost = true, WindowStyle = WindowStyle.ToolWindow,
                 WindowStartupLocation = WindowStartupLocation.Manual, Content = target };
-            var paths = photos.Select(p => p.FilePath).ToArray();
             var hashes = paths.Select(Sha256).ToArray();
-            string copies = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(paths[0]), ".drag-check-" + Guid.NewGuid().ToString("N"))).FullName;
+            string copies = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "frameshelf-drag-check-" + Guid.NewGuid().ToString("N"))).FullName;
             string[] received = null;
             DragDropEffects effects = DragDropEffects.None;
             target.DragOver += (s, e) => {
@@ -937,12 +939,12 @@ namespace FrameShelf {
                 owner.Height = Math.Min(owner.Height, area.Height);
                 second.Show();
                 await Task.Delay(350);
-                gallery.ScrollIntoView(photos[0]);
                 owner.UpdateLayout();
-                var tile = gallery.ItemContainerGenerator.ContainerFromItem(photos[0]) as FrameworkElement;
-                Assert(tile != null && tile.IsVisible, "the selected drag tile is visible");
-                var start = new ScreenPoint(tile.PointToScreen(new Point(42, 40)));
-                var threshold = new ScreenPoint(tile.PointToScreen(new Point(66, 58)));
+                var control = source();
+                Assert(control != null && control.IsVisible, label + " source is visible");
+                var origin = anchor(control);
+                var start = new ScreenPoint(control.PointToScreen(origin));
+                var threshold = new ScreenPoint(control.PointToScreen(new Point(origin.X + 24, origin.Y + 18)));
                 var finish = new ScreenPoint(target.PointToScreen(new Point(65, 75)));
                 Assert(InWindow(owner, start) && InWindow(owner, threshold) && InWindow(second, finish),
                     "source and destination pointer positions resolve to separate visible native windows");
@@ -958,15 +960,14 @@ namespace FrameShelf {
                         await Task.Delay(450);
                     } finally { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
                 });
-                await WaitFor(() => received != null, "OS-level mouse drag reaches the other window");
+                await WaitFor(() => received != null, label + " reaches the other window");
                 Assert(received.Length == paths.Length && new HashSet<string>(received).SetEquals(paths) &&
                     (effects & DragDropEffects.Copy) != 0 && (effects & DragDropEffects.Move) == 0,
-                    "native drop carries both selected files and offers Copy without Move");
-                Assert(gallery.SelectedItems.Count == photos.Length && photos.All(p => gallery.SelectedItems.Contains(p)),
-                    "native drag retains both selections");
+                    label + " delivers the expected files with Copy and no Move");
+                if (retained != null) Assert(retained(), "native drag retains both selections");
                 Assert(paths.Select((path, i) => File.Exists(path) && Sha256(path).SequenceEqual(hashes[i]) &&
                     Sha256(Path.Combine(copies, Path.GetFileName(path))).SequenceEqual(hashes[i])).All(ok => ok),
-                    "native receiver has matching copies and source bytes are unchanged");
+                    label + " leaves matching copies and unchanged originals");
             } finally {
                 second.Close();
                 owner.Left = previous.Left; owner.Top = previous.Top;
@@ -990,7 +991,13 @@ namespace FrameShelf {
             foreach (var photo in photos) gallery.SelectedItems.Add(photo);
             Assert(gallery.SelectedItems.Count == 2 && favorite.IsEnabled && move.IsEnabled && delete.IsEnabled,
                 "two independent tiles enable batch favorite, move and delete");
-            await CheckActualDrag(gallery, photos);
+            await CheckActualDrag(Window.GetWindow(gallery), () => {
+                gallery.ScrollIntoView(photos[0]);
+                gallery.UpdateLayout();
+                return gallery.ItemContainerGenerator.ContainerFromItem(photos[0]) as FrameworkElement;
+            }, _ => new Point(42, 40), photos.Select(p => p.FilePath).ToArray(), "native multi-tile drag",
+                () => gallery.SelectedItems.Count == photos.Length &&
+                    new HashSet<string>(gallery.SelectedItems.OfType<Photo>().Select(p => p.Id)).SetEquals(photos.Select(p => p.Id)));
             await Capture(Window.GetWindow(gallery), "gallery-selection");
             var owner = Window.GetWindow(gallery);
             var width = owner.Width;

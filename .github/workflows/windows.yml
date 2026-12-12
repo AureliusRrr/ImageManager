@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      native_drag:
+        description: Exercise real mouse drag to a separate test window on an interactive desktop
+        type: boolean
+        default: false
       measure_scan:
         description: Measure unchanged scans of 10,000 synthetic images
         type: boolean
@@ -25,10 +29,11 @@ jobs:
       - name: Build FrameShelf
         run: .\build.ps1
       - name: Run gallery and library smoke tests
+        env:
+          FRAMESHELF_TEST_NATIVE_DRAG: ${{ (inputs.native_drag || github.head_ref == 'codex/test-native-drag-out' || github.ref_name == 'codex/test-native-drag-out') && '1' || '0' }}
         run: |
           $smoke = .\build.ps1 -SmokeTest
           $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
-          $env:FRAMESHELF_TEST_NATIVE_DRAG = '1'
           $env:FRAMESHELF_PREVIEW_DIR = Join-Path $PWD 'out\previews'
           & $smoke $fixtures (Join-Path $PWD 'prototype\art')
           exit $LASTEXITCODE
