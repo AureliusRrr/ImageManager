@@ -30,7 +30,18 @@ if (!(Test-Path -LiteralPath $source)) {
 }
 $cmake = (Get-Command cmake.exe -CommandType Application -TotalCount 1 -ErrorAction Stop).Source
 $build = Join-Path $cache 'build-x64'
-& $cmake -S $PSScriptRoot -B $build -A x64 "-DWEBP_SOURCE=$source" | Out-Host
+# -A x64 needs a Visual Studio generator even when CMake defaults to Ninja.
+$vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
+$generator = @()
+if (Test-Path -LiteralPath $vswhere) {
+    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json
+    if ($vs) {
+        $major = ([version]$vs.installationVersion).Major
+        $build = Join-Path $cache "build-x64-vs$major"
+        $generator = @('-G', "Visual Studio $major $($vs.catalog.productLineVersion)")
+    }
+}
+& $cmake -S $PSScriptRoot -B $build @generator -A x64 "-DWEBP_SOURCE=$source" | Out-Host
 if ($LASTEXITCODE) { throw "Configuring WebP decoder failed ($LASTEXITCODE)." }
 & $cmake --build $build --config Release --target FrameShelfWebp --parallel | Out-Host
 if ($LASTEXITCODE) { throw "Building WebP decoder failed ($LASTEXITCODE)." }
