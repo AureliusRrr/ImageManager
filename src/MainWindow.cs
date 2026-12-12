@@ -378,12 +378,14 @@ namespace FrameShelf {
 
         CancellationTokenSource duplicateRequest;
         DuplicateSearch duplicates;
+        string pendingDuplicateReveal;
 
         void ApplyGalleryQuery(string anchor = null, bool retainSelection = true) {
             searchDelay.Stop();
             var availability = (FileAvailability)filterFiles.SelectedIndex;
             bool filtered = !string.IsNullOrWhiteSpace(searchBox.Text) || availability != FileAvailability.All;
             duplicateRequest?.Cancel();
+            pendingDuplicateReveal = null;
             duplicates = null;
             var result = GalleryQuery.Apply(pagePhotos, searchBox.Text, (GallerySort)sortPhotos.SelectedIndex, availability);
             var selected = retainSelection ? new HashSet<string>(gallery.SelectedItems.Cast<Photo>().Select(p => p.Id)) : new HashSet<string>();
@@ -412,6 +414,8 @@ namespace FrameShelf {
                     if (token.IsCancellationRequested || closing) return;
                     duplicates = found;
                     ShowGalleryResults(found.Photos, anchor, selected, true);
+                    if (pendingDuplicateReveal != null && position < 0) SelectViewedPhoto(pendingDuplicateReveal);
+                    pendingDuplicateReveal = null;
                     if (found.Photos.Count == 0) {
                         title.Text = "未找到重复图片";
                         hint.Text = found.Skipped == 0 ? "当前范围内没有文件内容相同的图片。" :

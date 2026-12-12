@@ -1005,6 +1005,28 @@ namespace FrameShelf {
                 gallery.Items.Cast<Photo>().GroupBy(p => p.DuplicateGroup).All(g => g.Count() == 9),
                 "duplicate groups respect the current search and keep all nine copies");
             await Capture(w, "duplicate-groups");
+            var firstGroup = gallery.Items.Cast<Photo>().GroupBy(p => p.DuplicateGroup)
+                .Single(group => group.Any(p => p.Name == "样本-1.jpg"))
+                .OrderBy(p => p.Name, FileNameOrder.Logical).Select(p => p.Id).ToArray();
+            var order = (ComboBox)shell.FindName("SortPhotos");
+            order.SelectedIndex = (int)GallerySort.Name;
+            await WaitFor(() => gallery.Items.Cast<Photo>().Take(firstGroup.Length).Select(p => p.Id).SequenceEqual(firstGroup),
+                "name sorting keeps duplicate groups together in logical order");
+            gallery.SelectedIndex = 0;
+            Press(gallery, Key.Enter);
+            var duplicateImage = (Image)shell.FindName("FullImage");
+            await WaitFor(() => duplicateImage.Source != null, "duplicate opens in viewer");
+            Press(gallery, Key.End);
+            var lastCopy = (Photo)gallery.Items[gallery.Items.Count - 1];
+            await WaitFor(() => duplicateImage.Source != null && ((TextBlock)shell.FindName("ImageName")).Text == lastCopy.Name,
+                "duplicate viewer follows grouped order");
+            string temporaryAlbum = library.AddAlbum("触发图库更新");
+            library.DeleteAlbum(temporaryAlbum);
+            Press(gallery, Key.Escape);
+            await WaitFor(() => (gallery.SelectedItem as Photo)?.Id == lastCopy.Id &&
+                gallery.ItemContainerGenerator.ContainerFromItem(gallery.SelectedItem) != null,
+                "after a duplicate rescan the last viewed copy is selected and visible");
+            order.SelectedIndex = (int)GallerySort.Newest;
             search.Text = "name:sample ext:png";
             await WaitFor(() => ((TextBlock)shell.FindName("EmptyTitle")).Text == "未找到重复图片",
                 "unique file shows a dedicated empty result");

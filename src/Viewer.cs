@@ -197,17 +197,23 @@ namespace FrameShelf {
             external = false;
             if (!wasExternal) library.SetPref("viewer", "");
             if (displayedRevision != library.GalleryRevision) RefreshGallery(CurrentAnchor());
-            var item = photos.FirstOrDefault(p => p.Id == target.Id);
-            if (!wasExternal && item != null) {
-                gallery.SelectedItem = item;
-                // If the library changed, let the refreshed grid restore its anchor before revealing the photo.
-                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
-                    if (position < 0 && Equals(gallery.SelectedItem, item)) RevealGalleryItem(item);
-                }));
+            if (!wasExternal) {
+                // A refresh in the duplicate filter completes after the viewer closes.
+                if (duplicateRequest != null) pendingDuplicateReveal = target.Id;
+                else SelectViewedPhoto(target.Id);
             }
             gallery.Focus();
         }
 
+        void SelectViewedPhoto(string id) {
+            var item = photos.FirstOrDefault(p => p.Id == id);
+            if (item == null) return;
+            gallery.SelectedItem = item;
+            // If the library changed, let the refreshed grid restore its anchor before revealing the photo.
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                if (position < 0 && Equals(gallery.SelectedItem, item)) RevealGalleryItem(item);
+            }));
+        }
         void UpdateHeart() {
             var heart = Find<Button>("Heart");
             bool saved = Current != null && Current.Favorite;
