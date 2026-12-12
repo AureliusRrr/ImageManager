@@ -18,7 +18,8 @@ namespace FrameShelf {
         long seenExternalRevision;
         Task<long> replicaTask;
         int dirty;
-        bool batchActive;
+        CancellationTokenSource batchCancellation;
+        bool batchActive { get { return batchCancellation != null; } }
 
         void SignalScan() { Interlocked.Exchange(ref dirty, 1); }
 
@@ -130,7 +131,7 @@ namespace FrameShelf {
             }
             if (available.Count == 0) return;
             var move = new MenuItem { Header = missing.Count == 0 ? "移动到" : "移动可用原图到" };
-            foreach(string dir in library.Targets()) AddMenuItem(move,dir,()=>RunBatch(available,dir));
+            foreach(string dir in library.Targets()) AddMenuItem(move,dir,()=> _ = RunBatch(available,dir));
             AddMenuItem(move, "选择目标目录…", () => ChooseBatchDestination(available));
             menu.Items.Add(move);
             AddMenuItem(menu, missing.Count == 0 ? "移到回收站…" : "将可用原图移到回收站…",
@@ -140,34 +141,91 @@ namespace FrameShelf {
         void ChooseBatchDestination(List<Photo> available) {
             if (available.Count == 0) return;
             using (var picker = new Forms.FolderBrowserDialog { Description = "移动原文件到目录", ShowNewFolderButton = true }) {
-                if (picker.ShowDialog(new NativeOwner(this)) == Forms.DialogResult.OK) RunBatch(available, picker.SelectedPath);
+                if (picker.ShowDialog(new NativeOwner(this)) == Forms.DialogResult.OK) _ = RunBatch(available, picker.SelectedPath);
             }
+        }
+
+        static int CompleteGroups(List<Photo> available, List<Photo> visible) {
+            var selected = new HashSet<string>(available.Select(p => p.Id));
+            return visible.Where(p => p.DuplicateGroup > 0).GroupBy(p => p.DuplicateGroup)
+                .Count(group => group.All(p => selected.Contains(p.Id)));
         }
 
         internal static string RecyclePrompt(List<Photo> available, List<Photo> visible) {
             string question = "将选中的 " + available.Count + " 个原文件移到 Windows 回收站？";
             if (!available.Any(p => p.DuplicateGroup > 0)) return question;
-            var selected = new HashSet<string>(available.Select(p => p.Id));
-            int complete = visible.Where(p => p.DuplicateGroup > 0).GroupBy(p => p.DuplicateGroup)
-                .Count(group => group.All(p => selected.Contains(p.Id)));
+            int complete = CompleteGroups(available, visible);
             return complete == 0 ? question : question + "\n\n其中 " + complete +
                 " 组已选中当前结果里的全部副本。如果要保留原图，请先返回并取消勾选。";
         }
 
         void ConfirmBatchRecycle(List<Photo> available) {
             if (available.Count == 0) return;
+            var review = duplicates;
             if (MessageBox.Show(this, RecyclePrompt(available, photos),
-                "移到回收站", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
-                RunBatch(available, null);
+                "移到回收站", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (available.Any(p => p.DuplicateGroup > 0) && (review == null || review != duplicates ||
+                !new HashSet<Photo>(review.Photos).IsSupersetOf(available))) {
+                MessageBox.Show(this, "重复图片列表已更新，请重新选择。", "移到回收站");
+                return;
+            }
+            _ = RunBatch(available, null, review);
         }
-        async void RunBatch(List<Photo> items,string directory) {
-            if(batchActive)return;
-            batchActive=true;
-            shell.IsEnabled=false;
-            var failures=new List<string>();
-            int succeeded=0;
+        void StopBatch() {
+            if (!batchActive || batchCancellation.IsCancellationRequested) return;
+            batchCancellation.Cancel();
+            Find<Button>("StopBatch").IsEnabled = false;
+            Find<TextBlock>("BatchTitle").Text = "正在停止…";
+        }
+
+        void SetBatchProgress(int count, int total) {
+            var bar = Find<ProgressBar>("BatchProgress");
+            bar.Maximum = total;
+            bar.Value = count;
+            Find<TextBlock>("BatchCounter").Text = count + " / " + total;
+        }
+
+        internal async Task RunBatch(List<Photo> items, string directory, DuplicateSearch review = null) {
+            if (batchActive || items.Count == 0 || closing || restoring || CommandsOpen) return;
+            var cancel = batchCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            var overlay = Find<Grid>("BatchOverlay");
+            var libraryPage = Find<Grid>("LibraryPage");
+            var stop = Find<Button>("StopBatch");
+            var title = Find<TextBlock>("BatchTitle");
+            var detail = Find<TextBlock>("BatchDetail");
+            var hint = Find<TextBlock>("BatchHint");
+            var statusText = Find<TextBlock>("Status");
+            var failures = new List<string>();
+            int succeeded = 0, processed = 0;
             try {
-                foreach(var p in items) {
+                DismissFavoriteNotice();
+                statusText.Text = "";
+                libraryPage.IsHitTestVisible = false;
+                overlay.Visibility = Visibility.Visible;
+                stop.IsEnabled = true;
+                stop.Focus();
+                SetBatchProgress(0, items.Count);
+                if (review != null) {
+                    title.Text = "正在复核重复图片";
+                    detail.Text = "检查所选文件和保留副本的内容";
+                    hint.Text = "复核完成前不会移动任何文件。";
+                    bool verifying = true;
+                    var progress = new Progress<int>(count => {
+                        if (verifying && !cancel.IsCancellationRequested) SetBatchProgress(count, items.Count);
+                    });
+                    try { await Task.Run(() => review.VerifyForRecycle(items, cancel.Token, progress), cancel.Token); }
+                    finally { verifying = false; }
+                    cancel.Token.ThrowIfCancellationRequested();
+                }
+                title.Text = directory == null ? "正在移到回收站" : "正在移动图片";
+                hint.Text = "停止后，已完成的操作会保留。";
+                detail.Text = items[0].Name;
+                SetBatchProgress(0, items.Count);
+                // Let the overlay render and handle input before starting the first file.
+                await Dispatcher.Yield(DispatcherPriority.Background);
+                foreach (var p in items) {
+                    if (cancel.IsCancellationRequested) break;
+                    detail.Text = p.Name;
                     try {
                         if(directory==null) library.Recycle(p);
                         else {
@@ -184,19 +242,30 @@ namespace FrameShelf {
                         }
                         succeeded++;
                     } catch(Exception error){failures.Add(p.Name+" · "+error.Message);}
+                    SetBatchProgress(++processed, items.Count);
                     await Dispatcher.Yield(DispatcherPriority.Background);
                 }
                 if(directory!=null && succeeded>0)library.RememberTarget(directory);
                 RefreshAfterFiles(); UpdateWatches();
                 string status=(directory==null?"已移到回收站 ":"已移动 ")+succeeded+" / "+items.Count+" 张";
-                Find<TextBlock>("Status").Text=status;
+                statusText.Text = processed < items.Count ? "已停止 · " + status : status;
                 if(failures.Count>0) {
                     var details=new TextBox{Text=string.Join(Environment.NewLine,failures),IsReadOnly=true,TextWrapping=TextWrapping.Wrap,
                         VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=350,Margin=new Thickness(16)};
                     Dialog(status,details,480).ShowDialog();
                 }
-            }catch(Exception error){MessageBox.Show(this,error.Message,"文件操作");}
-            finally {batchActive=false;shell.IsEnabled=true;SignalScan();}
+            } catch (OperationCanceledException) when (cancel.IsCancellationRequested) {
+                statusText.Text = "已停止复核，未移动文件。";
+            } catch (Exception error) {
+                MessageBox.Show(this, error.Message, "文件操作");
+            } finally {
+                overlay.Visibility = Visibility.Collapsed;
+                libraryPage.IsHitTestVisible = true;
+                batchCancellation = null;
+                cancel.Dispose();
+                gallery.Focus();
+                SignalScan();
+            }
         }
         void Relocate(Photo p) {
             if(p==null||p.Id==null)return;

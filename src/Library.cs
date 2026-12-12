@@ -24,11 +24,12 @@ namespace FrameShelf {
             return copy;
         }
 
-        public string FileSize { get {
-            return Size >= 1048576 ? (Size / 1048576.0).ToString("0.#") + " MB"
-                : Size >= 1024 ? (Size / 1024.0).ToString("0.#") + " KB" : Size + " B";
-        } }
-
+        public string FileSize { get { return FormatSize(Size); } }
+        internal static string FormatSize(long bytes) {
+            if (bytes >= 1073741824) return (bytes / 1073741824.0).ToString("0.##") + " GB";
+            if (bytes >= 1048576) return (bytes / 1048576.0).ToString("0.#") + " MB";
+            return bytes >= 1024 ? (bytes / 1024.0).ToString("0.#") + " KB" : bytes + " B";
+        }
         public static Photo Temporary(string path) {
             return Temporary(new FileInfo(path));
         }
@@ -504,6 +505,11 @@ namespace FrameShelf {
         }
         void FinishMove(string id,string dest){db.Transaction(delegate{db.Run("UPDATE photos SET path=?,identity='',missing=0,stamp=-1 WHERE id=?",dest,id);TrackFile(dest, inTransaction: true);db.Run("DELETE FROM pending WHERE id=?",id);});Changed();}
         public void Recycle(Photo p){lock(gate)using(fileLock.Enter()){
+            if (p.DuplicateGroup > 0) {
+                var current = ById(p.Id);
+                if (current == null || current.Favorite != p.Favorite || !MatchesIndexedFile(p.FilePath, p))
+                    throw new IOException("文件或收藏状态已变化，请重新比对。");
+            }
             p=RequireOriginal(p);
             db.Run("INSERT OR REPLACE INTO pending VALUES(?,?,?)",p.Id,p.FilePath,"");
             try{ShellFiles.Recycle(p.FilePath);}catch{db.Run("DELETE FROM pending WHERE id=?",p.Id);throw;}

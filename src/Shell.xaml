@@ -212,7 +212,10 @@
       </DockPanel>
     </Border>
     <Grid x:Name="Workspace" Grid.Column="1" Margin="26,18,10,8">
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        <RowDefinition/><RowDefinition Height="Auto"/>
+      </Grid.RowDefinitions>
       <Grid x:Name="TopBar" Margin="0,0,14,0">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="1.2*" MaxWidth="338"/>
@@ -314,13 +317,33 @@
         </CheckBox>
         <ListBox x:Name="Density" Grid.Column="4" Style="{StaticResource Segments}" AutomationProperties.Name="缩略图大小"/>
       </Grid>
-      <ListBox x:Name="Gallery" Grid.Row="2" Margin="-6,0,0,0" ItemTemplate="{StaticResource PhotoCard}" ItemContainerStyle="{StaticResource Tile}"
+      <Border x:Name="DuplicateBar" Grid.Row="2" Margin="0,0,14,10" Visibility="Collapsed" CornerRadius="11"
+              Background="{DynamicResource Well}" Padding="13,9,10,9">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+            <Button x:Name="RefreshDuplicates" Style="{StaticResource QuietButton}" Width="32" Padding="0"
+                    ToolTip="重新读取文件并比对" AutomationProperties.Name="重新比对">
+              <Canvas Width="20" Height="20">
+                <Path Style="{StaticResource Line}" Data="M16,7 A6.5,6.5 0 1 0 16.2,12 M16,2.5 V7 H11.5"/>
+              </Canvas>
+            </Button>
+            <Button x:Name="SelectCopies" Style="{StaticResource PrimaryButton}" Content="选择多余副本"
+                    MinHeight="32" Margin="6,0,0,0" Padding="13,5"/>
+          </StackPanel>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="CopiesSummary" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="CopiesPolicy" FontSize="12" Foreground="{DynamicResource Muted}"
+                       Margin="0,2,0,0" TextWrapping="Wrap"/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+      <f:GalleryList x:Name="Gallery" Grid.Row="3" Margin="-6,0,0,0" ItemTemplate="{StaticResource PhotoCard}" ItemContainerStyle="{StaticResource Tile}"
                SelectionMode="Single" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="True"
                ScrollViewer.VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="Transparent" Padding="3,3,0,0"
                AutomationProperties.Name="图片图库">
         <ListBox.ItemsPanel><ItemsPanelTemplate><f:Tiles/></ItemsPanelTemplate></ListBox.ItemsPanel>
-      </ListBox>
-      <StackPanel x:Name="Empty" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="390" Margin="12,0,26,36">
+      </f:GalleryList>
+      <StackPanel x:Name="Empty" Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="390" Margin="12,0,26,36">
         <Canvas Width="116" Height="87" HorizontalAlignment="Center" Margin="0,0,0,14">
           <Border Canvas.Left="41" Canvas.Top="13" CornerRadius="9" Width="65" Height="56" Background="{DynamicResource Well}"
                   BorderBrush="{DynamicResource Edge}" BorderThickness="1" RenderTransformOrigin=".5,.5">
@@ -344,7 +367,7 @@
         </StackPanel>
         <Button x:Name="ResetFilters" Content="清除筛选" HorizontalAlignment="Center" Visibility="Collapsed"/>
       </StackPanel>
-      <Border x:Name="FavoriteNotice" Grid.Row="2" VerticalAlignment="Bottom" HorizontalAlignment="Center"
+      <Border x:Name="FavoriteNotice" Grid.Row="3" VerticalAlignment="Bottom" HorizontalAlignment="Center"
               Margin="0,0,12,18" CornerRadius="13" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource MenuEdge}"
               BorderThickness="1" Padding="15,6,7,6" Effect="{DynamicResource MenuShadow}" Visibility="Collapsed">
         <StackPanel Orientation="Horizontal">
@@ -353,7 +376,7 @@
                   Content="撤销" ToolTip="撤销上次收藏操作 (Ctrl+Z)" AutomationProperties.Name="撤销上次收藏操作"/>
         </StackPanel>
       </Border>
-      <TextBlock Grid.Row="3" x:Name="Status" Foreground="{DynamicResource StatusInk}" FontSize="12" Margin="0,7,14,0" TextTrimming="CharacterEllipsis">
+      <TextBlock Grid.Row="4" x:Name="Status" Foreground="{DynamicResource StatusInk}" FontSize="12" Margin="0,7,14,0" TextTrimming="CharacterEllipsis">
         <TextBlock.Style>
           <Style TargetType="TextBlock">
             <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
@@ -544,6 +567,36 @@
         <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Edge}" Padding="18,10">
           <TextBlock Text="↑ ↓  选择          Enter  执行          Esc  关闭" FontSize="12" Foreground="{DynamicResource Muted}"/>
         </Border>
+      </StackPanel>
+    </Border>
+  </Grid>
+  <Grid x:Name="BatchOverlay" Visibility="Collapsed" Panel.ZIndex="40" Background="#55000000"
+        KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
+    <Border Width="390" VerticalAlignment="Center" HorizontalAlignment="Center" CornerRadius="16" Padding="20,18"
+            Background="{DynamicResource Surface}" BorderThickness="1" BorderBrush="{DynamicResource MenuEdge}"
+            Effect="{DynamicResource MenuShadow}">
+      <StackPanel>
+        <DockPanel>
+          <TextBlock x:Name="BatchCounter" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}"
+                     FontSize="13" VerticalAlignment="Center" Margin="10,0,0,0"/>
+          <TextBlock x:Name="BatchTitle" FontSize="17" FontWeight="SemiBold"/>
+        </DockPanel>
+        <TextBlock x:Name="BatchDetail" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" Margin="0,7,0,14"/>
+        <ProgressBar x:Name="BatchProgress" Height="6" Minimum="0" AutomationProperties.Name="文件操作进度">
+          <ProgressBar.Template>
+            <ControlTemplate TargetType="ProgressBar">
+              <Grid x:Name="PART_Track">
+                <Border Background="{DynamicResource Edge}" CornerRadius="3"/>
+                <Border x:Name="PART_Indicator" HorizontalAlignment="Left" CornerRadius="3" Background="{DynamicResource Accent}"/>
+              </Grid>
+            </ControlTemplate>
+          </ProgressBar.Template>
+        </ProgressBar>
+        <DockPanel Margin="0,17,0,0">
+          <Button x:Name="StopBatch" DockPanel.Dock="Right" Content="停止" Padding="16,4" MinHeight="31"
+                  AutomationProperties.Name="停止批量操作" ToolTip="停止 (Esc)"/>
+          <TextBlock x:Name="BatchHint" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
+        </DockPanel>
       </StackPanel>
     </Border>
   </Grid>

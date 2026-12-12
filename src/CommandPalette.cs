@@ -60,7 +60,7 @@ namespace FrameShelf {
                 new QuickAction(Theme.Clock, "最近添加", "图库", () => Navigate(Recent)),
                 new QuickAction(Theme.Heart, "我的收藏", "图库", () => Navigate(Favorites)),
                 new QuickAction("M6,6 H17 V17 H6Z M3,14 V3 H14", "查找重复图片", "当前范围", () => {
-                    if (filterFiles.SelectedIndex == (int)FileAvailability.Duplicates) ApplyGalleryQuery();
+                    if (filterFiles.SelectedIndex == (int)FileAvailability.Duplicates) RefreshGallery(CurrentAnchor());
                     else filterFiles.SelectedIndex = (int)FileAvailability.Duplicates;
                 }),
                 new QuickAction(Theme.Album, "新建收藏夹", "", CreateAlbum),

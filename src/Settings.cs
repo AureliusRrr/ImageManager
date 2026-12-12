@@ -166,8 +166,7 @@ namespace FrameShelf {
                 if (position < 0 && page == previousPage && selected != null &&
                     !selected.SetEquals(gallery.SelectedItems.OfType<Photo>().Select(photo => photo.Id))) {
                     if (SelectionActive) {
-                        gallery.UnselectAll();
-                        foreach (var photo in photos.Where(photo => selected.Contains(photo.Id))) gallery.SelectedItems.Add(photo);
+                        gallery.SelectPhotos(photos.Where(photo => selected.Contains(photo.Id)));
                     } else {
                         gallery.SelectedItem = photos.FirstOrDefault(photo => selected.Contains(photo.Id));
                     }

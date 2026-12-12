@@ -8,7 +8,10 @@ using System.Threading;
 namespace FrameShelf {
     internal sealed class DuplicateSearch {
         internal readonly List<Photo> Photos = new List<Photo>();
-        internal int Groups { get; private set; }
+        // A completed search is a snapshot. Sorting changes its presentation only.
+        readonly List<string> digests = new List<string>();
+        internal readonly List<Photo> ExtraCopies = new List<Photo>();
+        internal int Groups { get { return digests.Count; } }
         internal int Skipped { get; private set; }
 
         internal static DuplicateSearch Run(List<Photo> candidates, CancellationToken token, IProgress<int> progress = null) {
@@ -17,7 +20,7 @@ namespace FrameShelf {
             var repeatedSizes = new HashSet<long>(candidates.Where(p => !p.Missing && p.Size > 0)
                 .GroupBy(p => p.Size).Where(g => g.Count() > 1).Select(g => g.Key));
             var groups = new Dictionary<string, List<Photo>>();
-            var ordered = new List<List<Photo>>();
+            var ordered = new List<string>();
             var buffer = new byte[64 * 1024];
             var clock = System.Diagnostics.Stopwatch.StartNew();
             int scanned = 0;
@@ -39,20 +42,78 @@ namespace FrameShelf {
                     if (!groups.TryGetValue(digest, out matches)) {
                         matches = new List<Photo>();
                         groups.Add(digest, matches);
-                        ordered.Add(matches);
+                        ordered.Add(digest);
                     }
                     matches.Add(photo);
                 }
             }
             // Keep the selected sort order both within groups and among their first members.
-            foreach (var matches in ordered) {
-                if (matches.Count < 2) continue;
-                result.Groups++;
-                foreach (var photo in matches) result.Photos.Add(photo.InDuplicateGroup(result.Groups));
+            foreach (var digest in ordered) {
+                token.ThrowIfCancellationRequested();
+                var matches = groups[digest];
+                if (matches.Count >= 2) result.AddGroup(digest, matches);
             }
             return result;
         }
 
+        void AddGroup(string digest, IEnumerable<Photo> matches) {
+            digests.Add(digest);
+            bool hasFavorite = matches.Any(p => p.Favorite);
+            bool first = true;
+            foreach (var photo in matches) {
+                var copy = photo.InDuplicateGroup(Groups);
+                Photos.Add(copy);
+                if (!copy.Favorite && (hasFavorite || !first)) ExtraCopies.Add(copy);
+                first = false;
+            }
+        }
+
+        // Only sort the matched subset. Starting from the indexed page keeps stable
+        // tie-breaking consistent with GalleryQuery, even after repeated sort changes.
+        internal DuplicateSearch Reorder(List<Photo> page, GallerySort sort) {
+            var result = new DuplicateSearch { Skipped = Skipped };
+            var membership = Photos.ToDictionary(p => p.Id, p => p.DuplicateGroup);
+            var matches = page.Where(p => membership.ContainsKey(p.Id)).ToList();
+            var ordered = GalleryQuery.Apply(matches, "", sort, FileAvailability.All);
+            foreach (var group in ordered.GroupBy(p => membership[p.Id]))
+                result.AddGroup(digests[group.Key - 1], group);
+            return result;
+        }
+        // A selected file may have changed since the scan. Re-read its contents and
+        // at least one unselected copy in each partially selected group before recycling.
+        internal void VerifyForRecycle(List<Photo> selected, CancellationToken token, IProgress<int> progress = null) {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var ids = new HashSet<string>(selected.Select(p => p.Id));
+            var buffer = new byte[64 * 1024];
+            using (var hash = SHA256.Create()) {
+                foreach (var group in Photos.GroupBy(p => p.DuplicateGroup)) {
+                    token.ThrowIfCancellationRequested();
+                    if (!group.Any(p => ids.Contains(p.Id))) continue;
+                    string expected = digests[group.Key - 1];
+                    bool hasKeeper = false, verifiedKeeper = false;
+                    foreach (var photo in group) {
+                        token.ThrowIfCancellationRequested();
+                        if (ids.Contains(photo.Id)) {
+                            if (ReadDigest(photo, hash, buffer, token) != expected)
+                                throw new IOException("所选图片已变化，请重新比对。");
+                            ids.Remove(photo.Id);
+                            if (progress != null && clock.ElapsedMilliseconds >= 120) {
+                                progress.Report(selected.Count - ids.Count);
+                                clock.Restart();
+                            }
+                        } else if (!verifiedKeeper) {
+                            hasKeeper = true;
+                            try { verifiedKeeper = ReadDigest(photo, hash, buffer, token) == expected; }
+                            catch (IOException) { }
+                            catch (UnauthorizedAccessException) { }
+                        }
+                    }
+                    if (hasKeeper && !verifiedKeeper)
+                        throw new IOException("第 " + group.Key + " 组的保留图片已变化或无法读取，请重新比对。");
+                }
+            }
+            if (ids.Count > 0) throw new IOException("重复图片列表已更新，请重新选择。");
+        }
         static string ReadDigest(Photo photo, HashAlgorithm hash, byte[] buffer, CancellationToken token) {
             using (var stream = new FileStream(photo.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read,
                 buffer.Length, FileOptions.SequentialScan)) {

@@ -436,6 +436,11 @@ namespace FrameShelf {
 
         void HandleKeys(object sender, KeyEventArgs e) {
             if (SettingsOpen) return;
+            if (batchActive) {
+                if (!e.IsRepeat && (e.Key == Key.Escape || e.Key == Key.Enter || e.Key == Key.Space)) StopBatch();
+                e.Handled = true;
+                return;
+            }
             if (CommandsOpen) { HandleCommandKey(e); return; }
             if (position < 0 && e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control) {
                 if (!e.IsRepeat) ReportErrors(OpenCommands);
