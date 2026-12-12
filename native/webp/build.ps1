@@ -34,11 +34,21 @@ $build = Join-Path $cache 'build-x64'
 $vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio\Installer\vswhere.exe'
 $generator = @()
 if (Test-Path -LiteralPath $vswhere) {
-    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json
-    if ($vs) {
-        $major = ([version]$vs.installationVersion).Major
-        $build = Join-Path $cache "build-x64-vs$major"
-        $generator = @('-G', "Visual Studio $major $($vs.catalog.productLineVersion)")
+    # vswhere's productLineVersion can be a major number rather than a year.
+    # Use the exact name advertised by CMake, preferring the newest compatible toolset.
+    $versions = & $vswhere -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+    if ($versions) {
+        $supported = (& $cmake -E capabilities | ConvertFrom-Json).generators
+        if ($LASTEXITCODE) { throw 'Could not query the available CMake generators.' }
+        $majors = $versions | ForEach-Object { ([version]$_).Major } | Sort-Object -Descending -Unique
+        foreach ($major in $majors) {
+            $match = $supported | Where-Object { $_.platformSupport -and $_.name -like "Visual Studio $major *" } | Select-Object -First 1
+            if (!$match) { continue }
+            $generator = @('-G', $match.name)
+            $build = Join-Path $cache "build-x64-vs$major"
+            break
+        }
+        if (!$generator.Count) { throw "CMake has no x64 generator for the installed Visual Studio versions ($majors). Update CMake." }
     }
 }
 & $cmake -S $PSScriptRoot -B $build @generator -A x64 "-DWEBP_SOURCE=$source" | Out-Host
