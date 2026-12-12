@@ -28,6 +28,7 @@ jobs:
         run: |
           $smoke = .\build.ps1 -SmokeTest
           $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
+          $env:FRAMESHELF_TEST_NATIVE_DRAG = '1'
           $env:FRAMESHELF_PREVIEW_DIR = Join-Path $PWD 'out\previews'
           & $smoke $fixtures (Join-Path $PWD 'prototype\art')
           exit $LASTEXITCODE
