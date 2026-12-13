@@ -40,6 +40,30 @@ function CheckInstall($directory,$version) {
         Check ((Get-Item "HKCU:\Software\Classes\.$ext\OpenWithProgids").GetValueNames() -contains 'FrameShelf.Image') "Open With .$ext"
     }
 }
+function CheckLockedUpgrade($directory, $version) {
+    $uninstaller = (Get-ChildItem -LiteralPath $directory -Filter 'unins*.exe' -File | Select-Object -First 1).FullName
+    $journal = [IO.Path]::ChangeExtension($uninstaller, '.dat')
+    $application = Join-Path $directory 'FrameShelf.exe'
+    $before = (Get-FileHash -LiteralPath $application,$uninstaller,$journal).Hash
+    foreach ($file in $uninstaller,$journal) {
+        $log = Join-Path $logDir ("busy-" + [IO.Path]::GetFileName($file) + ".log")
+        # A running uninstaller may still permit delete sharing. Deny only writes.
+        $lock = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+            [IO.FileShare]::Read -bor [IO.FileShare]::Delete)
+        try {
+            $argsSetup = '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /LOG="' + $log + '"'
+            $p = Start-Process -FilePath $Setup -ArgumentList $argsSetup -PassThru -Wait -WindowStyle Hidden
+            Check ($p.ExitCode -eq 7) 'a locked uninstaller stops Setup in PrepareToInstall'
+        } finally { $lock.Dispose() }
+        $trace = [IO.File]::ReadAllText($log)
+        Check ($trace.Contains('FrameShelf uninstall file preflight failed (32): ' + $file)) 'setup names the locked resource'
+        Check (!$trace.Contains('Rolling back changes')) 'a busy upgrade never enters rollback'
+        $after = (Get-FileHash -LiteralPath $application,$uninstaller,$journal).Hash
+        Check (($before -join ',') -eq ($after -join ',')) 'blocked setup leaves the application, uninstaller and journal untouched'
+        CheckInstall $directory $version
+    }
+}
+
 function CheckInstalledWebp($directory) {
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
     $photo = Join-Path $logDir 'alpha.webp'
@@ -312,6 +336,7 @@ try {
     Uninstall $alternate 'uninstall-before-upgrade'
     Run $PreviousInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
     CheckInstall $alternate '1.1.15'
+    CheckLockedUpgrade $alternate '1.1.15'
     SilentSetup $Setup 'upgrade-from-1.1.15'
     CheckInstall $alternate '1.1.16'
     Uninstall $alternate 'uninstall-custom'

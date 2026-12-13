@@ -10,4 +10,6 @@ Windows 11 x64 上需有 Visual Studio Build Tools（MSBuild、MSVC、Windows SD
 
 新安装可自行选择可写磁盘和路径，默认使用 `%LOCALAPPDATA%\Programs\FrameShelf`，Inno 安装之间升级保留路径。程序文件、`docs`、`samples` 与图库独立存放。在 Windows「设置 → 应用」可卸载。首次从 MSI 切换时，先卸载旧版程序，然后运行 Inno 向导并按需重新选择原目录；图库、收藏和原图不会移除。旧的 `build-msi.ps1` 保留作历史兼容测试，不是新版本发布入口。
 
+升级前，安装向导会检查当前安装目录中已注册的帧集卸载程序和卸载记录能否更新。若提示文件被占用，请关闭帧集的卸载窗口，等它退出再重试。没有可见窗口时，保存工作并重启 Windows 后再试。请保留原来的卸载文件。若旧安装包在保存卸载信息时失败并回滚，解除占用后可在原目录重新安装，恢复开始菜单快捷方式和「打开方式」。
+
 GitHub Actions 用固定的 Inno 编译器和实际旧版 MSI 测试迁移保护、向导自选目录、升级和卸载，产物名为 `FrameShelf-Installer-x64`。测试安装包没有代码签名。
