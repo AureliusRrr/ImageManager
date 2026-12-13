@@ -83,6 +83,8 @@ jobs:
         run: |
           $legacy = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy'
           $release = Join-Path $env:RUNNER_TEMP 'frameshelf-release'
+          # Catch installer compile failures before rebuilding the three migration fixtures.
+          .\packaging\build-inno.ps1 -ReleaseVersion 1.1.16 -ReleaseDirectory $release
           $upgrade = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade'
           $oldSource = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy-source'
           $oldZip = "$oldSource.zip"
@@ -100,7 +102,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath "$first.zip" -DestinationPath $first
           & (Join-Path $first 'packaging\build-inno.ps1') -ReleaseVersion 1.1.9 -ReleaseDirectory (Join-Path $env:RUNNER_TEMP 'frameshelf-first-inno')
-          .\packaging\build-inno.ps1 -ReleaseVersion 1.1.16 -ReleaseDirectory $release
       - name: Verify the welcome wizard, custom path, upgrades, and uninstall
         run: |
           $setup = Join-Path $env:RUNNER_TEMP 'frameshelf-release\FrameShelf-1.1.16-x64-Setup.exe'

@@ -118,24 +118,25 @@ function OpenForProbe(FileName: String; Access, Share: Cardinal;
 function CloseProbe(Handle: LongInt): Integer;
   external 'CloseHandle@kernel32.dll stdcall setuponly';
 
-function CheckUninstallFile(const Path: String; ReplaceFile: Boolean): String;
 const
-  WriteAccess = $40000000;
-  DeleteAccess = $00010000;
-  ShareReadWriteDelete = 7;
-  OpenExisting = 3;
+  ProbeWriteAccess = $40000000;
+  ProbeDeleteAccess = $00010000;
+  ProbeShareAll = 7;
+  ProbeExisting = 3;
+
+function CheckUninstallFile(const Path: String; ReplaceFile: Boolean): String;
 var
   Access: Cardinal;
   Handle: LongInt;
   ErrorCode: Integer;
 begin
   Result := '';
-  Access := WriteAccess;
+  Access := ProbeWriteAccess;
   if ReplaceFile then
-    Access := Access or DeleteAccess;
+    Access := Access or ProbeDeleteAccess;
   { Opening an existing file does not truncate, create or delete it. A running
     executable can allow DELETE access while still refusing write access. }
-  Handle := OpenForProbe(Path, Access, ShareReadWriteDelete, 0, OpenExisting, 0, 0);
+  Handle := OpenForProbe(Path, Access, ProbeShareAll, 0, ProbeExisting, 0, 0);
   if Handle <> -1 then
   begin
     CloseProbe(Handle);
