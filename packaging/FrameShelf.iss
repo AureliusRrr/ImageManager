@@ -111,10 +111,11 @@ end;
 
 { The generated uninstaller is outside [Files]. Restart Manager may miss it
   and a late rename failure rolls back existing shortcuts and associations. }
+{ Inno Setup 6.7 uses 32-bit script handles even for an x64 payload. }
 function OpenForProbe(FileName: String; Access, Share: Cardinal;
-  Security: NativeInt; Disposition, Flags: Cardinal; Template: NativeInt): NativeInt;
+  Security: LongInt; Disposition, Flags: Cardinal; Template: LongInt): LongInt;
   external 'CreateFileW@kernel32.dll stdcall setuponly';
-function CloseProbe(Handle: NativeInt): Integer;
+function CloseProbe(Handle: LongInt): Integer;
   external 'CloseHandle@kernel32.dll stdcall setuponly';
 
 function CheckUninstallFile(const Path: String; ReplaceFile: Boolean): String;
@@ -125,7 +126,7 @@ const
   OpenExisting = 3;
 var
   Access: Cardinal;
-  Handle: NativeInt;
+  Handle: LongInt;
   ErrorCode: Integer;
 begin
   Result := '';
