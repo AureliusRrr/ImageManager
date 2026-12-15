@@ -107,6 +107,10 @@ namespace FrameShelf {
             return db.Run(sql, Path.GetFullPath(path)).Select(Row).FirstOrDefault();
         } }
         public Photo ById(string id){lock(gate){return db.Run("SELECT "+Columns+" FROM photos p WHERE id=?",id).Select(Row).FirstOrDefault();}}
+        internal HashSet<string> AmbiguousFileIdentities() {
+            lock (gate) return new HashSet<string>(db.Run("SELECT identity FROM photos WHERE missing=0 AND identity<>'' " +
+                "GROUP BY identity HAVING COUNT(*)>1").Select(r => r[0]), StringComparer.Ordinal);
+        }
         public string Pref(string key,string fallback=""){lock(gate){var r=db.Run("SELECT value FROM prefs WHERE key=?",key);return r.Count==0?fallback:r[0][0];}}
         public void SetPref(string key,string value){lock(gate){if(Pref(key)==value)return;db.Run("INSERT OR REPLACE INTO prefs VALUES(?,?)",key,value);Changed(gallery: false);}}
         internal IReadOnlyDictionary<string, bool> WatchPaths() {
@@ -144,7 +148,7 @@ namespace FrameShelf {
         public string AddAlbum(string name){lock(gate){if(string.IsNullOrWhiteSpace(name))throw new ArgumentException("请输入收藏夹名称。");string id=Guid.NewGuid().ToString("N");db.Run("INSERT INTO albums VALUES(?,?)",id,name.Trim());Changed();return id;}}
         public void RenameAlbum(string id,string name){lock(gate){if(string.IsNullOrWhiteSpace(name))return;db.Run("UPDATE albums SET name=? WHERE id=?",name.Trim(),id);Changed();}}
         public void DeleteAlbum(string id){lock(gate){db.Run("DELETE FROM albums WHERE id=?",id);Changed();}}
-        public void Group(string album,IEnumerable<string> ids,bool add){lock(gate){db.Transaction(delegate{
+        public void Group(string album,IEnumerable<string> ids,bool add){lock(gate)using(fileLock.Enter()){db.Transaction(delegate{
             foreach(string id in ids) {
                 if(add) {db.Run("UPDATE photos SET favorite=1 WHERE id=?",id);db.Run("INSERT OR IGNORE INTO members VALUES(?,?)",album,id);}
                 else db.Run("DELETE FROM members WHERE album=? AND photo=?",album,id);
@@ -157,7 +161,7 @@ namespace FrameShelf {
         }
 
         internal FavoriteChange Favorite(IEnumerable<string> ids, bool add) {
-            lock (gate) {
+            lock (gate) using (fileLock.Enter()) {
                 var change = new FavoriteChange(add);
                 db.Transaction(() => {
                     foreach (string id in ids) {
@@ -175,7 +179,7 @@ namespace FrameShelf {
         }
 
         internal bool UndoFavorite(FavoriteChange change) {
-            lock (gate) {
+            lock (gate) using (fileLock.Enter()) {
                 bool applied = false;
                 db.Transaction(() => {
                     // Avoid overwriting a newer favorite or album edit made in another window.
@@ -194,7 +198,7 @@ namespace FrameShelf {
                 return applied;
             }
         }
-        public void GroupMany(IEnumerable<string> albums,IEnumerable<string> ids){lock(gate){db.Transaction(delegate{
+        public void GroupMany(IEnumerable<string> albums,IEnumerable<string> ids){lock(gate)using(fileLock.Enter()){db.Transaction(delegate{
             foreach(string id in ids){
                 db.Run("UPDATE photos SET favorite=1 WHERE id=?",id);
                 foreach(string album in albums)db.Run("INSERT OR IGNORE INTO members VALUES(?,?)",album,id);
@@ -507,8 +511,12 @@ namespace FrameShelf {
         public void Recycle(Photo p){lock(gate)using(fileLock.Enter()){
             if (p.DuplicateGroup > 0) {
                 var current = ById(p.Id);
-                if (current == null || current.Favorite != p.Favorite || !MatchesIndexedFile(p.FilePath, p))
+                if (current == null || current.Favorite != p.Favorite || string.IsNullOrEmpty(p.Identity) ||
+                    !MatchesIndexedFile(p.FilePath, p))
                     throw new IOException("文件或收藏状态已变化，请重新比对。");
+                // The active search may hide another path to the same original.
+                if (db.Run("SELECT 1 FROM photos WHERE identity=? AND missing=0 AND id<>? LIMIT 1", p.Identity, p.Id).Count != 0)
+                    throw new IOException("图库中存在同一文件的其他路径，未移到回收站。");
             }
             p=RequireOriginal(p);
             db.Run("INSERT OR REPLACE INTO pending VALUES(?,?,?)",p.Id,p.FilePath,"");

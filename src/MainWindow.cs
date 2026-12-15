@@ -397,17 +397,18 @@ namespace FrameShelf {
             bool filtered = !string.IsNullOrWhiteSpace(searchBox.Text) || availability != FileAvailability.All;
             duplicateRequest?.Cancel();
             pendingDuplicateReveal = null;
+            var previousReview = duplicates;
             duplicates = null;
             var result = GalleryQuery.Apply(pagePhotos, searchBox.Text, (GallerySort)sortPhotos.SelectedIndex, availability);
             var selected = retainSelection ? SelectedPhotoIds() : new HashSet<string>();
             if (availability == FileAvailability.Duplicates) {
-                SearchDuplicates(result, anchor, selected);
+                SearchDuplicates(result, anchor, selected, previousReview);
                 return;
             }
             ShowGalleryResults(result, anchor, selected, filtered);
         }
 
-        async void SearchDuplicates(List<Photo> candidates, string anchor, HashSet<string> selected) {
+        async void SearchDuplicates(List<Photo> candidates, string anchor, HashSet<string> selected, DuplicateSearch previousReview) {
             using (var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
                 duplicateRequest = request;
                 var token = request.Token;
@@ -421,9 +422,12 @@ namespace FrameShelf {
                         hint.Text = "已检查 " + count + " 个候选文件，清除筛选即可停止。";
                 });
                 try {
-                    var found = await Task.Run(() => DuplicateSearch.Run(candidates, token, progress), token);
+                    var found = await Task.Run(() => DuplicateSearch.Run(candidates, token, progress,
+                        library.AmbiguousFileIdentities()), token);
                     if (token.IsCancellationRequested || closing) return;
                     duplicates = found;
+                    // A changed group or favorite invalidates any checks made against the old review.
+                    if (SelectionActive && selected.Count > 0 && !found.SameReview(previousReview)) selected.Clear();
                     ShowGalleryResults(found.Photos, anchor, selected, true);
                     if (pendingDuplicateReveal != null && position < 0) SelectViewedPhoto(pendingDuplicateReveal);
                     pendingDuplicateReveal = null;

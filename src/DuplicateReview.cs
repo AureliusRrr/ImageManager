@@ -30,7 +30,7 @@ namespace FrameShelf {
             if (duplicates.Photos.Count != 0) return;
             Find<TextBlock>("EmptyTitle").Text = "未找到重复图片";
             Find<TextBlock>("EmptyHint").Text = duplicates.Skipped == 0 ? "当前范围内没有文件内容相同的图片。" :
-                "有 " + duplicates.Skipped + " 个文件已变化或无法读取，请稍后重试。";
+                "已跳过 " + duplicates.Skipped + " 项：文件已变化、无法读取或多个路径指向同一原图。";
         }
 
         void UpdateDuplicateBar(int selected) {

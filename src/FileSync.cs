@@ -155,8 +155,11 @@ namespace FrameShelf {
             string question = "将选中的 " + available.Count + " 个原文件移到 Windows 回收站？";
             if (!available.Any(p => p.DuplicateGroup > 0)) return question;
             int complete = CompleteGroups(available, visible);
-            return complete == 0 ? question : question + "\n\n其中 " + complete +
+            if (complete > 0) question += "\n\n其中 " + complete +
                 " 组已选中当前结果里的全部副本。如果要保留原图，请先返回并取消勾选。";
+            int favorites = available.Count(p => p.Favorite);
+            if (favorites > 0) question += "\n\n所选图片中有 " + favorites + " 张收藏，此操作也会移除它们的收藏记录。";
+            return question;
         }
 
         void ConfirmBatchRecycle(List<Photo> available) {

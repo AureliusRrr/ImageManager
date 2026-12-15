@@ -164,17 +164,28 @@ function CheckFavoriteUpgrade($baseline, $baselineVersion, $label) {
     } finally { $bitmap.Dispose() }
     $hash = (Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash
 
-    Run $baseline ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
+    # Seed every historical build on a fresh library so its schema really migrates.
+    $savedGallery = $gallery + '-ci-save-' + [guid]::NewGuid().ToString('N')
+    [IO.Directory]::Move($gallery, $savedGallery)
     try {
-        CheckInstall $alternate $baselineVersion
-        CheckFavorite $alternate $photo -SetFavorite
-        Check (Test-Path -LiteralPath (Join-Path $gallery 'library.sqlite')) 'old installed app wrote a real gallery database'
-        SilentSetup $Setup ("upgrade-favorite-$label")
-        CheckInstall $alternate '1.2.0'
-        CheckFavorite $alternate $photo
-        Check ((Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash -eq $hash) 'upgrade preserves the original PNG byte-for-byte'
+        try {
+            Run $baseline ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
+            CheckInstall $alternate $baselineVersion
+            CheckFavorite $alternate $photo -SetFavorite
+            Check (Test-Path -LiteralPath (Join-Path $gallery 'library.sqlite')) 'old installed app wrote a real gallery database'
+            SilentSetup $Setup ("upgrade-favorite-$label")
+            CheckInstall $alternate '1.2.0'
+            CheckFavorite $alternate $photo
+            Check ((Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash -eq $hash) 'upgrade preserves the original PNG byte-for-byte'
+        } finally {
+            if (Test-Path $key) { Uninstall $alternate ("uninstall-upgrade-favorite-$label") }
+        }
     } finally {
-        if (Test-Path $key) { Uninstall $alternate ("uninstall-upgrade-favorite-$label") }
+        if (Test-Path -LiteralPath $gallery) {
+            # Only the test-generated gallery is at this path; the earlier fixture is set aside.
+            Remove-Item -LiteralPath $gallery -Recurse -Force
+        }
+        [IO.Directory]::Move($savedGallery, $gallery)
     }
 }
 

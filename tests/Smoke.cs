@@ -40,6 +40,8 @@ namespace FrameShelf {
             CheckBatchScan(output);
             CheckSiblings(output);
             CheckDuplicates(output);
+            CheckDuplicateAliases(output);
+            CheckDuplicateJunction(output);
             if(args.Length == 3 && args[2] == "--data-only"){
                 File.Copy(Path.Combine(demo,"study-1.jpg"),Path.Combine(fixtures,"样本-1.jpg"));
                 CheckUpgradeAndRecovery(output,fixtures);
@@ -309,6 +311,70 @@ namespace FrameShelf {
             }
         }
 
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern bool CreateHardLink(string newFileName, string existingFileName, IntPtr reserved);
+
+        static void CheckDuplicateJunction(string output) {
+            string alias = Path.Combine(output, "duplicate-root-junction");
+            if (Environment.GetEnvironmentVariable("FRAMESHELF_TEST_JUNCTION") != "1") return;
+            string original = Path.Combine(output, "duplicate-real-root");
+            Assert(Directory.Exists(original) && (File.GetAttributes(alias) & FileAttributes.ReparsePoint) != 0,
+                "Windows smoke fixture has an actual directory junction");
+            var token = System.Threading.CancellationToken.None;
+            var path = Path.Combine(original, "only-copy.png");
+            File.WriteAllBytes(path, new byte[] { 11, 4, 71 });
+            var hash = Sha256(path);
+            using (var lib = new Library(Path.Combine(output, "duplicate-junction-library"))) {
+                lib.AddRoot(original);
+                lib.AddRoot(alias);
+                lib.Scan(token);
+                var indexed = lib.List("recent");
+                Assert(indexed.Count == 2 && indexed.Select(p => p.Id).Distinct().Count() == 2 &&
+                    !string.IsNullOrEmpty(indexed[0].Identity) && indexed[0].Identity == indexed[1].Identity,
+                    "explicit real and junction roots index two paths to one physical file");
+                var review = DuplicateSearch.Run(indexed, token, indexedAliases: lib.AmbiguousFileIdentities());
+                Assert(review.Groups == 0 && review.Skipped == 2,
+                    "a Windows junction does not create a retained duplicate");
+                bool refused = false;
+                try { lib.Recycle(indexed[0].InDuplicateGroup(1)); }
+                catch (IOException error) { refused = error.Message.Contains("其他路径"); }
+                Assert(refused && Sha256(path).SequenceEqual(hash) &&
+                    Sha256(Path.Combine(alias, "only-copy.png")).SequenceEqual(hash),
+                    "rejecting a junction alias keeps the only original byte-for-byte");
+            }
+        }
+
+        static void CheckDuplicateAliases(string output) {
+            string root = Directory.CreateDirectory(Path.Combine(output, "duplicate-aliases")).FullName;
+            var token = System.Threading.CancellationToken.None;
+            using (var lib = new Library(Path.Combine(output, "duplicate-aliases-library"))) {
+                string source = Path.Combine(root, "source.png"), alias = Path.Combine(root, "alias.png"),
+                    other = Path.Combine(root, "independent.png");
+                File.WriteAllBytes(source, new byte[] {17, 31, 5});
+                Assert(CreateHardLink(alias, source, IntPtr.Zero), "test fixture creates an NTFS hard link");
+                File.Copy(source, other);
+                var original = lib.Track(source);
+                var linked = lib.Track(alias);
+                var independent = lib.Track(other);
+                Assert(original.Id != linked.Id && original.Identity == linked.Identity &&
+                    original.Identity != independent.Identity, "separate indexed paths can share a physical identity");
+                var all = DuplicateSearch.Run(new List<Photo> { original, linked, independent }, token);
+                Assert(all.Groups == 0 && all.Skipped == 2, "aliases never count as independent keepers or excess copies");
+                var scoped = new List<Photo> { independent, original };
+                var filtered = DuplicateSearch.Run(scoped, token, indexedAliases: lib.AmbiguousFileIdentities());
+                Assert(filtered.Groups == 0 && filtered.Skipped == 1, "the review also excludes aliases outside the current filter");
+                filtered = DuplicateSearch.Run(scoped, token); // Simulate stale knowledge of the global index.
+                Assert(filtered.Groups == 1 && filtered.ExtraCopies.Single().Id == original.Id,
+                    "the indexed alias may be outside the current comparison scope");
+                filtered.VerifyForRecycle(filtered.ExtraCopies, token);
+                bool refused = false;
+                try { lib.Recycle(filtered.ExtraCopies.Single()); }
+                catch (IOException error) { refused = error.Message.Contains("其他路径"); }
+                Assert(refused && File.Exists(source) && File.Exists(alias) && File.Exists(other),
+                    "filesystem recycle rejects an alias hidden from the filtered review without modifying files");
+            }
+        }
+
         static void CheckDuplicates(string output) {
             string root = Directory.CreateDirectory(Path.Combine(output, "duplicates")).FullName;
             var token = System.Threading.CancellationToken.None;
@@ -335,6 +401,7 @@ namespace FrameShelf {
                 Assert(found.ExtraCopies.Select(p => p.Id).SequenceEqual(new[] { originals[4].Id, originals[3].Id }),
                     "copy suggestions leave the first item of each unstarred group alone");
                 found.VerifyForRecycle(found.ExtraCopies, token);
+                found.VerifyForRecycle(found.Photos, token); // A confirmed whole group of independent files remains valid.
                 originals[4].Favorite = originals[1].Favorite = originals[3].Favorite = true;
                 var starred = found.Reorder(originals, GallerySort.Newest);
                 Assert(starred.ExtraCopies.Single().Id == originals[0].Id && !starred.ExtraCopies.Any(p => p.Favorite),
@@ -1149,7 +1216,7 @@ namespace FrameShelf {
                 gallery.Items.Cast<Photo>().GroupBy(p => p.DuplicateGroup).All(g => g.Count() == 9),
                 "duplicate groups respect the current search and keep all nine copies");
             await Capture(w, "duplicate-groups");
-            await CheckDuplicateReview(w, shell, gallery);
+            await CheckDuplicateReview(w, shell, gallery, library);
             var firstGroup = gallery.Items.Cast<Photo>().GroupBy(p => p.DuplicateGroup)
                 .Single(group => group.Any(p => p.Name == "样本-1.jpg"))
                 .OrderBy(p => p.Name, FileNameOrder.Logical).Select(p => p.Id).ToArray();
@@ -1349,7 +1416,7 @@ namespace FrameShelf {
             await WaitFor(() => !full.IsVisible, "small image returns to the gallery");
         }
 
-        static async Task CheckDuplicateReview(MainWindow window, Grid shell, ListBox gallery) {
+        static async Task CheckDuplicateReview(MainWindow window, Grid shell, ListBox gallery, Library library) {
             var select = (Button)shell.FindName("SelectCopies");
             var bar = (Border)shell.FindName("DuplicateBar");
             var policy = (TextBlock)shell.FindName("CopiesPolicy");
@@ -1393,6 +1460,19 @@ namespace FrameShelf {
                 "explicit duplicate retry recomputes the result");
             Click(select);
             await WaitFor(() => gallery.SelectedItems.Count == expected, "auto-selection also works after a fresh comparison");
+            var changedFavorite = (Photo)gallery.SelectedItems[0];
+            using (var otherWindow = new Library(library.Home)) {
+                otherWindow.Favorite(new[] { changedFavorite.Id }, true);
+                Click((Button)shell.FindName("RefreshDuplicates"));
+                await WaitFor(() => bar.IsVisible && gallery.Items.Cast<Photo>().Any(p => p.Id == changedFavorite.Id && p.Favorite),
+                    "review refresh reflects a favorite from a different connection");
+                Assert(gallery.SelectedItems.Count == 0 && File.Exists(changedFavorite.FilePath),
+                    "new favorite invalidates previously checked duplicate copies");
+                Click(select);
+                Assert(gallery.SelectedItems.Count > 0 && gallery.SelectedItems.Cast<Photo>().All(p => !p.Favorite),
+                    "fresh suggestions never check a new favorite");
+                otherWindow.Favorite(new[] { changedFavorite.Id }, false);
+            }
             var filter = (ComboBox)shell.FindName("FilterFiles");
             filter.SelectedIndex = (int)FileAvailability.All;
             Assert(!bar.IsVisible && !window.SelectionActive && gallery.SelectedItems.Count == 0,

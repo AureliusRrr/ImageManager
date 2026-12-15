@@ -14,12 +14,19 @@ namespace FrameShelf {
         internal int Groups { get { return digests.Count; } }
         internal int Skipped { get; private set; }
 
-        internal static DuplicateSearch Run(List<Photo> candidates, CancellationToken token, IProgress<int> progress = null) {
+        internal static DuplicateSearch Run(List<Photo> candidates, CancellationToken token, IProgress<int> progress = null,
+            HashSet<string> indexedAliases = null) {
             token.ThrowIfCancellationRequested();
             var result = new DuplicateSearch();
             var repeatedSizes = new HashSet<long>(candidates.Where(p => !p.Missing && p.Size > 0)
                 .GroupBy(p => p.Size).Where(g => g.Count() > 1).Select(g => g.Key));
+            // More than one indexed path may resolve to the same on-disk file (for example a junction).
+            // A path alias is not an independent backup, so leave every ambiguous row out of cleanup.
+            var aliases = new HashSet<string>(candidates.Where(p => !p.Missing && !string.IsNullOrEmpty(p.Identity))
+                .GroupBy(p => p.Identity, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key),
+                StringComparer.Ordinal);
             var groups = new Dictionary<string, List<Photo>>();
+            if (indexedAliases != null) aliases.UnionWith(indexedAliases);
             var ordered = new List<string>();
             var buffer = new byte[64 * 1024];
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -28,6 +35,10 @@ namespace FrameShelf {
                 foreach (var photo in candidates) {
                     token.ThrowIfCancellationRequested();
                     if (photo.Missing || !repeatedSizes.Contains(photo.Size)) continue;
+                    if (string.IsNullOrEmpty(photo.Identity) || aliases.Contains(photo.Identity)) {
+                        result.Skipped++;
+                        continue;
+                    }
                     string digest;
                     try { digest = ReadDigest(photo, hash, buffer, token); }
                     catch (IOException) { digest = null; }
@@ -79,6 +90,19 @@ namespace FrameShelf {
                 result.AddGroup(digests[group.Key - 1], group);
             return result;
         }
+        // Group numbers depend on the presentation order. Compare via the digest instead.
+        internal bool SameReview(DuplicateSearch other) {
+            if (other == null || other.Photos.Count != Photos.Count) return false;
+            var snapshots = other.Photos.ToDictionary(p => p.Id);
+            foreach (var photo in Photos) {
+                Photo previous;
+                if (!snapshots.TryGetValue(photo.Id, out previous) ||
+                    photo.Favorite != previous.Favorite || photo.Identity != previous.Identity ||
+                    photo.FilePath != previous.FilePath ||
+                    digests[photo.DuplicateGroup - 1] != other.digests[previous.DuplicateGroup - 1]) return false;
+            }
+            return true;
+        }
         // A selected file may have changed since the scan. Re-read its contents and
         // at least one unselected copy in each partially selected group before recycling.
         internal void VerifyForRecycle(List<Photo> selected, CancellationToken token, IProgress<int> progress = null) {
@@ -89,6 +113,9 @@ namespace FrameShelf {
                 foreach (var group in Photos.GroupBy(p => p.DuplicateGroup)) {
                     token.ThrowIfCancellationRequested();
                     if (!group.Any(p => ids.Contains(p.Id))) continue;
+                    var identities = new HashSet<string>(StringComparer.Ordinal);
+                    if (group.Any(p => string.IsNullOrEmpty(p.Identity) || !identities.Add(p.Identity)))
+                        throw new IOException("检测到同一文件的多个路径，请重新比对。");
                     string expected = digests[group.Key - 1];
                     bool hasKeeper = false, verifiedKeeper = false;
                     foreach (var photo in group) {

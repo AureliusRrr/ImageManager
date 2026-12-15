@@ -35,6 +35,9 @@ jobs:
         run: |
           $smoke = .\build.ps1 -SmokeTest
           $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
+          $realRoot = New-Item -Path (Join-Path $fixtures 'duplicate-real-root') -ItemType Directory -Force
+          $null = New-Item -Path (Join-Path $fixtures 'duplicate-root-junction') -ItemType Junction -Target $realRoot.FullName
+          $env:FRAMESHELF_TEST_JUNCTION = '1'
           $env:FRAMESHELF_PREVIEW_DIR = Join-Path $PWD 'out\previews'
           & $smoke $fixtures (Join-Path $PWD 'prototype\art')
           exit $LASTEXITCODE

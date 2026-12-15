@@ -71,6 +71,11 @@
           </ControlTemplate>
         </Setter.Value>
       </Setter>
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Favorite}" Value="True">
+          <Setter Property="AutomationProperties.HelpText" Value="已收藏"/>
+        </DataTrigger>
+      </Style.Triggers>
     </Style>
     <DataTemplate x:Key="PhotoCard">
       <Grid ToolTip="{Binding FilePath}">
@@ -114,6 +119,12 @@
               </ControlTemplate>
             </Button.Template>
           </Button>
+          <Border x:Name="SelectedFavorite" Visibility="Collapsed" Background="{DynamicResource FavoriteBadge}"
+                  IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
+                  CornerRadius="12" Margin="8" Width="24" Height="24">
+            <TextBlock Text="&#xEB52;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{DynamicResource FavoriteBadgeInk}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
           <Border x:Name="GroupTag" Background="{DynamicResource Overlay}" HorizontalAlignment="Left" VerticalAlignment="Bottom" CornerRadius="6" Margin="9" Padding="7,3">
             <TextBlock Text="{Binding DuplicateGroup, StringFormat='第 {0} 组'}" Foreground="{DynamicResource OverlayInk}" FontSize="11"/>
           </Border>
@@ -146,6 +157,13 @@
         <DataTrigger Binding="{Binding SelectionMode, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="Multiple">
           <Setter TargetName="QuickHeart" Property="Visibility" Value="Collapsed"/>
         </DataTrigger>
+        <MultiDataTrigger>
+          <MultiDataTrigger.Conditions>
+            <Condition Binding="{Binding SelectionMode, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="Multiple"/>
+            <Condition Binding="{Binding Favorite}" Value="True"/>
+          </MultiDataTrigger.Conditions>
+          <Setter TargetName="SelectedFavorite" Property="Visibility" Value="Visible"/>
+        </MultiDataTrigger>
       </DataTemplate.Triggers>
     </DataTemplate>
     <Style x:Key="FilmItem" TargetType="ListBoxItem">
