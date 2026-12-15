@@ -1468,9 +1468,12 @@ namespace FrameShelf {
                     "review refresh reflects a favorite from a different connection");
                 Assert(gallery.SelectedItems.Count == 0 && File.Exists(changedFavorite.FilePath),
                     "new favorite invalidates previously checked duplicate copies");
-                Click(select);
-                Assert(gallery.SelectedItems.Count > 0 && gallery.SelectedItems.Cast<Photo>().All(p => !p.Favorite),
-                    "fresh suggestions never check a new favorite");
+                var freshGroups = gallery.Items.Cast<Photo>().GroupBy(p => p.DuplicateGroup);
+                int freshCount = freshGroups.Sum(g => g.Count() - Math.Max(1, g.Count(p => p.Favorite)));
+                Assert(select.IsEnabled == (freshCount > 0), "suggestions button reflects remaining nonessential copies");
+                if (freshCount > 0) Click(select);
+                Assert(gallery.SelectedItems.Count == freshCount && gallery.SelectedItems.Cast<Photo>().All(p => !p.Favorite),
+                    "fresh suggestions never check a new favorite, even when none remain");
                 otherWindow.Favorite(new[] { changedFavorite.Id }, false);
             }
             var filter = (ComboBox)shell.FindName("FilterFiles");
