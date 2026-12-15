@@ -1,8 +1,9 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$LegacyMsi, [Parameter(Mandatory)][string]$FirstInno)
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$DeliveredInno, [Parameter(Mandatory)][string]$LegacyMsi, [Parameter(Mandatory)][string]$FirstInno)
 $ErrorActionPreference = 'Stop'
 $Setup = (Resolve-Path -LiteralPath $Setup).Path
 $PreviousInno = (Resolve-Path -LiteralPath $PreviousInno).Path
+$DeliveredInno = (Resolve-Path -LiteralPath $DeliveredInno).Path
 $LegacyMsi = (Resolve-Path -LiteralPath $LegacyMsi).Path
 $FirstInno = (Resolve-Path -LiteralPath $FirstInno).Path
 $key = 'HKCU:\Software\FrameShelf\Inno'
@@ -144,7 +145,7 @@ function CheckFavorite($directory, $photo, [switch]$SetFavorite) {
                 $grid = NamedElement $root '图片图库'
                 if ($grid) { NamedElement $grid ([IO.Path]::GetFileName($photo)) }
             } 'the original PNG in My Favorites'
-            Write-Output 'OK skipped-version upgrade keeps the favorite heart and My Favorites membership'
+            Write-Output 'OK upgrade keeps the favorite heart and My Favorites membership'
         }
         if (!$p.CloseMainWindow() -or !$p.WaitForExit(10000) -or $p.ExitCode -ne 0) {
             throw 'The installed app did not close normally after checking the favorite.'
@@ -153,9 +154,9 @@ function CheckFavorite($directory, $photo, [switch]$SetFavorite) {
         if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }
     }
 }
-function CheckSkipUpgrade {
+function CheckFavoriteUpgrade($baseline, $baselineVersion, $label) {
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
-    $photo = Join-Path $logDir 'upgrade-favorite.png'
+    $photo = Join-Path $logDir ("upgrade-favorite-$label.png")
     $bitmap = [Drawing.Bitmap]::new(37,19)
     try {
         $bitmap.SetPixel(4,4,[Drawing.Color]::CornflowerBlue)
@@ -163,17 +164,17 @@ function CheckSkipUpgrade {
     } finally { $bitmap.Dispose() }
     $hash = (Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash
 
-    Run $FirstInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
+    Run $baseline ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
     try {
-        CheckInstall $alternate '1.1.9'
+        CheckInstall $alternate $baselineVersion
         CheckFavorite $alternate $photo -SetFavorite
         Check (Test-Path -LiteralPath (Join-Path $gallery 'library.sqlite')) 'old installed app wrote a real gallery database'
-        SilentSetup $Setup 'skip-upgrade-from-1.1.9'
-        CheckInstall $alternate '1.1.16'
+        SilentSetup $Setup ("upgrade-favorite-$label")
+        CheckInstall $alternate '1.2.0'
         CheckFavorite $alternate $photo
-        Check ((Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash -eq $hash) 'skipped-version upgrade preserves the original PNG byte-for-byte'
+        Check ((Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash -eq $hash) 'upgrade preserves the original PNG byte-for-byte'
     } finally {
-        if (Test-Path $key) { Uninstall $alternate 'uninstall-skip-upgrade' }
+        if (Test-Path $key) { Uninstall $alternate ("uninstall-upgrade-favorite-$label") }
     }
 }
 
@@ -324,28 +325,30 @@ try {
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'removing legacy MSI preserves the library area'
 
     SilentSetup $Setup 'defaults'
-    CheckInstall $default '1.1.16'
+    CheckInstall $default '1.2.0'
     Uninstall $default 'uninstall-default'
     Check ([InnoControls]::BrandedExecutable($Setup)) 'setup executable contains the FrameShelf icon'
     CustomWizard
-    CheckInstall $alternate '1.1.16'
+    CheckInstall $alternate '1.2.0'
     Check ([InnoControls]::BrandedExecutable((Join-Path $alternate 'FrameShelf.exe'))) 'installed executable contains the FrameShelf icon'
     CheckInstalledWebp $alternate
     SilentSetup $PreviousInno 'downgrade-blocked' $false
-    CheckInstall $alternate '1.1.16'
+    CheckInstall $alternate '1.2.0'
     Uninstall $alternate 'uninstall-before-upgrade'
     Run $PreviousInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
-    CheckInstall $alternate '1.1.15'
-    CheckLockedUpgrade $alternate '1.1.15'
-    SilentSetup $Setup 'upgrade-from-1.1.15'
     CheckInstall $alternate '1.1.16'
+    CheckLockedUpgrade $alternate '1.1.16'
+    SilentSetup $Setup 'upgrade-from-1.1.16'
+    CheckInstall $alternate '1.2.0'
     Uninstall $alternate 'uninstall-custom'
     Check (!(Test-Path $key) -and !(Test-Path (Join-Path $alternate 'FrameShelf.exe'))) 'uninstall removes application files and its setup record'
     foreach ($ext in 'jpg','jpeg','png','webp') {
         $k=Get-Item "HKCU:\Software\Classes\.$ext\OpenWithProgids" -ErrorAction SilentlyContinue
         Check (!$k -or $k.GetValueNames() -notcontains 'FrameShelf.Image') "uninstall clears Open With .$ext"
     }
-    CheckSkipUpgrade
+    CheckFavoriteUpgrade $PreviousInno '1.1.16' 'installed-83e7070a'
+    CheckFavoriteUpgrade $DeliveredInno '1.1.16' 'delivered-b5534b7'
+    CheckFavoriteUpgrade $FirstInno '1.1.9' 'first-inno'
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'upgrade and uninstall do not remove the library'
 } finally {
     if (Test-Path $key) {
