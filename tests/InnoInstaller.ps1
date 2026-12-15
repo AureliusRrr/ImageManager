@@ -1,8 +1,9 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$LegacyMsi, [Parameter(Mandatory)][string]$FirstInno)
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$DeliveredInno, [Parameter(Mandatory)][string]$LegacyMsi, [Parameter(Mandatory)][string]$FirstInno)
 $ErrorActionPreference = 'Stop'
 $Setup = (Resolve-Path -LiteralPath $Setup).Path
 $PreviousInno = (Resolve-Path -LiteralPath $PreviousInno).Path
+$DeliveredInno = (Resolve-Path -LiteralPath $DeliveredInno).Path
 $LegacyMsi = (Resolve-Path -LiteralPath $LegacyMsi).Path
 $FirstInno = (Resolve-Path -LiteralPath $FirstInno).Path
 $key = 'HKCU:\Software\FrameShelf\Inno'
@@ -40,6 +41,30 @@ function CheckInstall($directory,$version) {
         Check ((Get-Item "HKCU:\Software\Classes\.$ext\OpenWithProgids").GetValueNames() -contains 'FrameShelf.Image') "Open With .$ext"
     }
 }
+function CheckLockedUpgrade($directory, $version) {
+    $uninstaller = (Get-ChildItem -LiteralPath $directory -Filter 'unins*.exe' -File | Select-Object -First 1).FullName
+    $journal = [IO.Path]::ChangeExtension($uninstaller, '.dat')
+    $application = Join-Path $directory 'FrameShelf.exe'
+    $before = (Get-FileHash -LiteralPath $application,$uninstaller,$journal).Hash
+    foreach ($file in $uninstaller,$journal) {
+        $log = Join-Path $logDir ("busy-" + [IO.Path]::GetFileName($file) + ".log")
+        # A running uninstaller may still permit delete sharing. Deny only writes.
+        $lock = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+            [IO.FileShare]::Read -bor [IO.FileShare]::Delete)
+        try {
+            $argsSetup = '/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /LOG="' + $log + '"'
+            $p = Start-Process -FilePath $Setup -ArgumentList $argsSetup -PassThru -Wait -WindowStyle Hidden
+            Check ($p.ExitCode -eq 7) 'a locked uninstaller stops Setup in PrepareToInstall'
+        } finally { $lock.Dispose() }
+        $trace = [IO.File]::ReadAllText($log)
+        Check ($trace.Contains('FrameShelf uninstall file preflight failed (32): ' + $file)) 'setup names the locked resource'
+        Check (!$trace.Contains('Rolling back changes')) 'a busy upgrade never enters rollback'
+        $after = (Get-FileHash -LiteralPath $application,$uninstaller,$journal).Hash
+        Check (($before -join ',') -eq ($after -join ',')) 'blocked setup leaves the application, uninstaller and journal untouched'
+        CheckInstall $directory $version
+    }
+}
+
 function CheckInstalledWebp($directory) {
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
     $photo = Join-Path $logDir 'alpha.webp'
@@ -120,7 +145,7 @@ function CheckFavorite($directory, $photo, [switch]$SetFavorite) {
                 $grid = NamedElement $root '图片图库'
                 if ($grid) { NamedElement $grid ([IO.Path]::GetFileName($photo)) }
             } 'the original PNG in My Favorites'
-            Write-Output 'OK skipped-version upgrade keeps the favorite heart and My Favorites membership'
+            Write-Output 'OK upgrade keeps the favorite heart and My Favorites membership'
         }
         if (!$p.CloseMainWindow() -or !$p.WaitForExit(10000) -or $p.ExitCode -ne 0) {
             throw 'The installed app did not close normally after checking the favorite.'
@@ -129,9 +154,9 @@ function CheckFavorite($directory, $photo, [switch]$SetFavorite) {
         if (!$p.HasExited) { $p.Kill(); $p.WaitForExit() }
     }
 }
-function CheckSkipUpgrade {
+function CheckFavoriteUpgrade($baseline, $baselineVersion, $label) {
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
-    $photo = Join-Path $logDir 'upgrade-favorite.png'
+    $photo = Join-Path $logDir ("upgrade-favorite-$label.png")
     $bitmap = [Drawing.Bitmap]::new(37,19)
     try {
         $bitmap.SetPixel(4,4,[Drawing.Color]::CornflowerBlue)
@@ -139,17 +164,28 @@ function CheckSkipUpgrade {
     } finally { $bitmap.Dispose() }
     $hash = (Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash
 
-    Run $FirstInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
+    # Seed every historical build on a fresh library so its schema really migrates.
+    $savedGallery = $gallery + '-ci-save-' + [guid]::NewGuid().ToString('N')
+    [IO.Directory]::Move($gallery, $savedGallery)
     try {
-        CheckInstall $alternate '1.1.9'
-        CheckFavorite $alternate $photo -SetFavorite
-        Check (Test-Path -LiteralPath (Join-Path $gallery 'library.sqlite')) 'old installed app wrote a real gallery database'
-        SilentSetup $Setup 'skip-upgrade-from-1.1.9'
-        CheckInstall $alternate '1.1.16'
-        CheckFavorite $alternate $photo
-        Check ((Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash -eq $hash) 'skipped-version upgrade preserves the original PNG byte-for-byte'
+        try {
+            Run $baseline ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
+            CheckInstall $alternate $baselineVersion
+            CheckFavorite $alternate $photo -SetFavorite
+            Check (Test-Path -LiteralPath (Join-Path $gallery 'library.sqlite')) 'old installed app wrote a real gallery database'
+            SilentSetup $Setup ("upgrade-favorite-$label")
+            CheckInstall $alternate '1.2.0'
+            CheckFavorite $alternate $photo
+            Check ((Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash -eq $hash) 'upgrade preserves the original PNG byte-for-byte'
+        } finally {
+            if (Test-Path $key) { Uninstall $alternate ("uninstall-upgrade-favorite-$label") }
+        }
     } finally {
-        if (Test-Path $key) { Uninstall $alternate 'uninstall-skip-upgrade' }
+        if (Test-Path -LiteralPath $gallery) {
+            # Only the test-generated gallery is at this path; the earlier fixture is set aside.
+            Remove-Item -LiteralPath $gallery -Recurse -Force
+        }
+        [IO.Directory]::Move($savedGallery, $gallery)
     }
 }
 
@@ -196,14 +232,17 @@ public static class InnoControls {
         try {
             PatBlt(dc,0,0,16,16,0x00000042); // BLACKNESS on transparent pixels
             if (!DrawIconEx(dc,0,0,icon,16,16,0,IntPtr.Zero,3)) return false;
-            int blue=0, white=0;
+            // Sample the sky, mountain and graphite frame independently. Windows
+            // may downsample the higher-DPI version to a 16-pixel title bar.
+            int sky=0, mountain=0, frame=0;
             for (int y=0;y<16;y++) for (int x=0;x<16;x++) {
                 uint px=GetPixel(dc,x,y);
                 int r=(int)(px&255), g=(int)((px>>8)&255), b=(int)((px>>16)&255);
-                if (Math.Abs(r-40)<=8 && Math.Abs(g-89)<=8 && Math.Abs(b-184)<=8) blue++;
-                if (r>=240 && g>=240 && b>=240) white++;
+                if (x>=4 && x<12 && y>=5 && y<=7 && b>165 && b-r>55 && g>90) sky++;
+                if (x>=4 && x<11 && y>=9 && y<=11 && b>130 && b-r>75 && b-g>70) mountain++;
+                if ((x<=1 || x>=14 || y<=1 || y>=14) && r<90 && g<90 && b<105) frame++;
             }
-            return blue>=18 && white>=12;
+            return sky>=8 && mountain>=8 && frame>=68;
         } finally {
             SelectObject(dc,previous); DeleteObject(bitmap); DeleteDC(dc); ReleaseDC(IntPtr.Zero,screen);
         }
@@ -297,27 +336,30 @@ try {
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'removing legacy MSI preserves the library area'
 
     SilentSetup $Setup 'defaults'
-    CheckInstall $default '1.1.16'
+    CheckInstall $default '1.2.0'
     Uninstall $default 'uninstall-default'
     Check ([InnoControls]::BrandedExecutable($Setup)) 'setup executable contains the FrameShelf icon'
     CustomWizard
-    CheckInstall $alternate '1.1.16'
+    CheckInstall $alternate '1.2.0'
     Check ([InnoControls]::BrandedExecutable((Join-Path $alternate 'FrameShelf.exe'))) 'installed executable contains the FrameShelf icon'
     CheckInstalledWebp $alternate
     SilentSetup $PreviousInno 'downgrade-blocked' $false
-    CheckInstall $alternate '1.1.16'
+    CheckInstall $alternate '1.2.0'
     Uninstall $alternate 'uninstall-before-upgrade'
     Run $PreviousInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
-    CheckInstall $alternate '1.1.15'
-    SilentSetup $Setup 'upgrade-from-1.1.15'
     CheckInstall $alternate '1.1.16'
+    CheckLockedUpgrade $alternate '1.1.16'
+    SilentSetup $Setup 'upgrade-from-1.1.16'
+    CheckInstall $alternate '1.2.0'
     Uninstall $alternate 'uninstall-custom'
     Check (!(Test-Path $key) -and !(Test-Path (Join-Path $alternate 'FrameShelf.exe'))) 'uninstall removes application files and its setup record'
     foreach ($ext in 'jpg','jpeg','png','webp') {
         $k=Get-Item "HKCU:\Software\Classes\.$ext\OpenWithProgids" -ErrorAction SilentlyContinue
         Check (!$k -or $k.GetValueNames() -notcontains 'FrameShelf.Image') "uninstall clears Open With .$ext"
     }
-    CheckSkipUpgrade
+    CheckFavoriteUpgrade $PreviousInno '1.1.16' 'installed-83e7070a'
+    CheckFavoriteUpgrade $DeliveredInno '1.1.16' 'delivered-b5534b7'
+    CheckFavoriteUpgrade $FirstInno '1.1.9' 'first-inno'
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'upgrade and uninstall do not remove the library'
 } finally {
     if (Test-Path $key) {

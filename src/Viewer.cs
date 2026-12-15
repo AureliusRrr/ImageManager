@@ -17,10 +17,44 @@ namespace FrameShelf {
         readonly SemaphoreSlim fullDecode = new SemaphoreSlim(1);
         CancellationTokenSource pictureRequest, siblingRequest;
         Size originalPixelSize;
-        int detailRequestedVersion;
+        bool detailFailed;
         readonly HashSet<Task<List<Photo>>> siblingWorkers = new HashSet<Task<List<Photo>>>();
 
-        bool fullscreenViewer, actualPixels;
+        bool fullscreenViewer, actualPixels, infoBeforeFullscreen;
+
+        void ToggleImageInfo() {
+            if (Current == null) return;
+            SetImageInfo(!Find<Border>("InfoPanel").IsVisible);
+            stage.Focus();
+        }
+
+        void SetImageInfo(bool visible) {
+            var panel = Find<Border>("InfoPanel");
+            panel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            var toggle = Find<Button>("ImageInfo");
+            toggle.SetResourceReference(BackgroundProperty, visible ? "ViewerTint" : "ViewerControl");
+            toggle.ToolTip = visible ? "关闭信息栏 (I)" : "图片信息 (I)";
+            if (visible) UpdateImageInfo();
+        }
+
+        void UpdateImageInfo() {
+            var photo = Current;
+            if (photo == null || Find<Border>("InfoPanel").Visibility != Visibility.Visible) return;
+            var path = Find<TextBlock>("InfoPath");
+            if (path.Text != photo.FilePath) {
+                Find<Button>("InfoCopy").Content = "复制路径";
+                Find<ScrollViewer>("InfoScroll").ScrollToTop();
+            }
+            path.Text = photo.FilePath;
+            Find<TextBlock>("InfoName").Text = photo.Name;
+            Find<TextBlock>("InfoType").Text = Path.GetExtension(photo.Name).TrimStart('.').ToUpperInvariant();
+            Find<TextBlock>("InfoSize").Text = photo.FileSize;
+            Find<TextBlock>("InfoDimensions").Text = originalPixelSize.Width > 0
+                ? (int)originalPixelSize.Width + " × " + (int)originalPixelSize.Height + " 像素" : "—";
+            Find<TextBlock>("InfoModified").Text = photo.Stamp > 0 && photo.Stamp <= DateTime.MaxValue.Ticks
+                ? new DateTime(photo.Stamp, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "—";
+            Find<Button>("InfoReveal").IsEnabled = !photo.Missing;
+        }
         WindowState windowStateBeforeViewer;
         WindowStyle windowStyleBeforeViewer;
         ResizeMode resizeModeBeforeViewer;
@@ -43,6 +77,8 @@ namespace FrameShelf {
                 ResizeMode = resizeModeBeforeViewer;
                 WindowState = windowStateBeforeViewer;
             }
+            if (fullscreen) infoBeforeFullscreen = Find<Border>("InfoPanel").IsVisible;
+            SetImageInfo(!fullscreen && infoBeforeFullscreen);
             fullscreenViewer = fullscreen;
             film.Visibility = !fullscreen && ShowViewerFilm ? Visibility.Visible : Visibility.Collapsed;
             if (film.IsVisible && Current != null) film.ScrollIntoView(Current);
@@ -70,7 +106,7 @@ namespace FrameShelf {
             return dialog.ShowDialog(this) == true ? dialog.FileName : null;
         }
 
-        bool CanOpenImage { get { return !SettingsOpen && !closing && !batchActive && !restoring && !loadingFavorite; } }
+        bool CanOpenImage { get { return !SettingsOpen && !CommandsOpen && !closing && !batchActive && !restoring && !loadingFavorite; } }
 
         void OpenImage() {
             if (!CanOpenImage) return;
@@ -129,23 +165,7 @@ namespace FrameShelf {
             using (var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
                 siblingRequest = request;
                 var token = request.Token;
-                var worker = Task.Run(() => {
-                    var paths = new List<string> { first.FilePath };
-                    foreach (var path in Directory.EnumerateFiles(Path.GetDirectoryName(first.FilePath))) {
-                        token.ThrowIfCancellationRequested();
-                        if (Library.Supported(path) && !string.Equals(path, first.FilePath, StringComparison.OrdinalIgnoreCase))
-                            paths.Add(path);
-                    }
-                    var items = new List<Photo>(paths.Count);
-                    foreach (var path in paths.OrderBy(Path.GetFileName, FileNameOrder.Logical).ThenBy(p => p, StringComparer.Ordinal)) {
-                        token.ThrowIfCancellationRequested();
-                        if (path == first.FilePath) { items.Add(first); continue; }
-                        try { items.Add(library.PreviewFile(path)); }
-                        catch (IOException) { }
-                        catch (UnauthorizedAccessException) { }
-                    }
-                    return items;
-                }, token);
+                var worker = Task.Run(() => library.PreviewSiblings(first, token), token);
                 siblingWorkers.Add(worker);
                 try {
                     // Keep initial viewer setup separate from the filmstrip update even for tiny folders.
@@ -197,6 +217,7 @@ namespace FrameShelf {
         void CloseViewer() {
             if (position < 0 || loadingFavorite) return;
             SetViewerFullscreen(false);
+            SetImageInfo(false);
             pictureRequest?.Cancel();
             siblingRequest?.Cancel();
             var target = Current;
@@ -212,18 +233,24 @@ namespace FrameShelf {
             Theme.ApplyFrame(this);
             external = false;
             if (!wasExternal) library.SetPref("viewer", "");
-            RefreshGallery(CurrentAnchor());
-            var item = photos.FirstOrDefault(p => p.Id == target.Id);
-            if (!wasExternal && item != null) {
-                gallery.SelectedItem = item;
-                // RefreshGallery schedules its scroll anchor first; reveal the viewed image afterwards.
-                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
-                    if (position < 0 && Equals(gallery.SelectedItem, item)) RevealGalleryItem(item);
-                }));
+            if (displayedRevision != library.GalleryRevision) RefreshGallery(CurrentAnchor());
+            if (!wasExternal) {
+                // A refresh in the duplicate filter completes after the viewer closes.
+                if (duplicateRequest != null) pendingDuplicateReveal = target.Id;
+                else SelectViewedPhoto(target.Id);
             }
             gallery.Focus();
         }
 
+        void SelectViewedPhoto(string id) {
+            var item = photos.FirstOrDefault(p => p.Id == id);
+            if (item == null) return;
+            gallery.SelectedItem = item;
+            // If the library changed, let the refreshed grid restore its anchor before revealing the photo.
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                if (position < 0 && Equals(gallery.SelectedItem, item)) RevealGalleryItem(item);
+            }));
+        }
         void UpdateHeart() {
             var heart = Find<Button>("Heart");
             bool saved = Current != null && Current.Favorite;
@@ -277,6 +304,7 @@ namespace FrameShelf {
             imageName.Text = photo.Name;
             imageName.ToolTip = photo.FilePath + "\n拖动文件名可将原图复制到其他窗口";
             originalPixelSize = new Size();
+            detailFailed = false;
             UpdateViewerPosition();
             UpdateHeart();
             settingFilm = true;
@@ -285,7 +313,7 @@ namespace FrameShelf {
             settingFilm = false;
             ResetZoom();
             full.Source = null;
-            Find<Button>("ActualPixels").IsEnabled = false;
+            Find<Button>("ZoomIn").IsEnabled = Find<Button>("ZoomOut").IsEnabled = Find<Button>("ActualPixels").IsEnabled = false;
             Find<StackPanel>("ImageError").Visibility = Visibility.Visible;
             Find<Button>("Locate").Visibility = Visibility.Collapsed;
             Find<TextBlock>("ErrorText").Text = "正在读取图片…";
@@ -302,7 +330,7 @@ namespace FrameShelf {
                 if (version != loadVersion || closing) return;
                 originalPixelSize = size;
                 full.Source = bitmap;
-                Find<Button>("ActualPixels").IsEnabled = true;
+                Find<Button>("ZoomIn").IsEnabled = Find<Button>("ZoomOut").IsEnabled = Find<Button>("ActualPixels").IsEnabled = true;
                 Find<StackPanel>("ImageError").Visibility = Visibility.Collapsed;
                 UpdateViewerPosition();
             } catch (OperationCanceledException) { }
@@ -318,12 +346,13 @@ namespace FrameShelf {
             }
         }
 
-        async Task RequestOriginalPixels() {
+        async Task RequestOriginalPixels(bool retry = false) {
             var currentBitmap = full.Source as BitmapSource;
-            if (currentBitmap == null || Current == null || pictureRequest != null || detailRequestedVersion == loadVersion ||
+            if (currentBitmap == null || Current == null || pictureRequest != null || (detailFailed && !retry) ||
                 (currentBitmap.PixelWidth >= originalPixelSize.Width && currentBitmap.PixelHeight >= originalPixelSize.Height)) return;
             int version = loadVersion;
-            detailRequestedVersion = version;
+            detailFailed = false;
+            UpdateViewerPosition();
             string path = Current.FilePath;
             using (var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
                 pictureRequest = request;
@@ -332,23 +361,32 @@ namespace FrameShelf {
                     BitmapSource detail;
                     try { detail = await Task.Run(() => Imaging.Decode(path, 0), request.Token); }
                     finally { fullDecode.Release(); }
-                    if (version == loadVersion && !closing && !request.IsCancellationRequested &&
-                        detail.PixelWidth == originalPixelSize.Width && detail.PixelHeight == originalPixelSize.Height) {
-                        full.Source = detail;
-                        ReapplyPixelScale();
-                        ClampPan();
-                        UpdateZoomText();
-                    }
+                    if (version != loadVersion || closing || request.IsCancellationRequested) return;
+                    if (detail.PixelWidth != originalPixelSize.Width || detail.PixelHeight != originalPixelSize.Height)
+                        throw new IOException("图片尺寸已变化。");
+                    full.Source = detail;
+                    ReapplyPixelScale();
+                    ClampPan();
+                    UpdateZoomText();
                 } catch (OperationCanceledException) { }
-                  catch (Exception) { /* Keep the already displayed preview if the original becomes unavailable. */ }
+                catch (Exception) {
+                    // Keep the preview and avoid retrying on every resize or wheel tick.
+                    if (version == loadVersion && !closing && !request.IsCancellationRequested) {
+                        detailFailed = true;
+                        UpdateViewerPosition();
+                    }
+                }
                 finally { if (ReferenceEquals(pictureRequest, request)) pictureRequest = null; }
             }
         }
 
         void UpdateViewerPosition() {
+            UpdateImageInfo();
             var label = (position + 1) + " / " + sequence.Count;
             if (originalPixelSize.Width > 0) label += "  ·  " + (int)originalPixelSize.Width + " × " + (int)originalPixelSize.Height;
-            Find<TextBlock>("ImageIndex").Text = label;
+            var index = Find<TextBlock>("ImageIndex");
+            index.Text = detailFailed ? "仅显示预览 · 点 1:1 重试  ·  " + label : label;
+            index.ToolTip = detailFailed ? "未能读取原始像素。请检查文件是否可用，再点 1:1 或按 Ctrl+1 重试。" : null;
             Find<Button>("Prev").IsEnabled = position > 0;
             Find<Button>("Next").IsEnabled = position < sequence.Count - 1;
         }
@@ -357,10 +395,12 @@ namespace FrameShelf {
             int index = gallery.Items.IndexOf(item);
             if (index < 0) return;
             var tiles = Descendant<Tiles>(gallery);
+            // A pending refresh must not scroll back over a newer keyboard navigation.
+            int scrollVersion = ++galleryScrollVersion;
             if (tiles != null) tiles.RevealIndex(index);
             else gallery.ScrollIntoView(item);
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
-                if (position < 0 && (moveFocusOnly ? SelectionActive : Equals(gallery.SelectedItem, item)) && gallery.IsKeyboardFocusWithin)
+                if (scrollVersion == galleryScrollVersion && position < 0 && (moveFocusOnly ? SelectionActive : Equals(gallery.SelectedItem, item)) && gallery.IsKeyboardFocusWithin)
                     (gallery.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem)?.Focus();
             }));
         }
@@ -396,11 +436,23 @@ namespace FrameShelf {
 
         void HandleKeys(object sender, KeyEventArgs e) {
             if (SettingsOpen) return;
+            if (batchActive) {
+                if (!e.IsRepeat && (e.Key == Key.Escape || e.Key == Key.Enter || e.Key == Key.Space)) StopBatch();
+                e.Handled = true;
+                return;
+            }
+            if (CommandsOpen) { HandleCommandKey(e); return; }
+            if (position < 0 && e.Key == Key.K && Keyboard.Modifiers == ModifierKeys.Control) {
+                if (!e.IsRepeat) ReportErrors(OpenCommands);
+                e.Handled = true;
+                return;
+            }
             if (position >= 0) {
                 if (e.Key == Key.Escape) {
                     if (fullscreenViewer) SetViewerFullscreen(false);
                     else CloseViewer();
                 }
+                else if (e.Key == Key.I && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleImageInfo(); }
                 else if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleViewerFullscreen(); }
                 else if (e.Key == Key.Left) Step(-1);
                 else if (e.Key == Key.Right) Step(1);
@@ -414,6 +466,11 @@ namespace FrameShelf {
                     ZoomBy(e.Key == Key.Add || e.Key == Key.OemPlus ? 1 : -1, 0, 0);
                 }
                 else return;
+            } else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && lastFavorite != null &&
+                !(Keyboard.FocusedElement is TextBox)) {
+                if (!e.IsRepeat) ReportErrors(UndoLastFavorite);
+            } else if (e.Key == Key.B && Keyboard.Modifiers == ModifierKeys.Control) {
+                if (!e.IsRepeat) ReportErrors(TogglePanel);
             } else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) {
                 searchBox.Focus();
                 searchBox.SelectAll();
@@ -471,7 +528,7 @@ namespace FrameShelf {
             ReapplyPixelScale();
             ClampPan();
             UpdateZoomText();
-            _ = RequestOriginalPixels();
+            _ = RequestOriginalPixels(retry: true);
         }
         void UpdateZoomText() {
             bool fitted = !actualPixels && scale.ScaleX == 1;

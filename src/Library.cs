@@ -17,14 +17,23 @@ namespace FrameShelf {
         public long Size {get;set;}
         public long Added {get;set;}
         public string Identity {get;set;}
-        public string Detail { get {
-            var type = Path.GetExtension(FilePath).TrimStart('.').ToUpperInvariant();
-            var size = Size >= 1048576 ? (Size / 1048576.0).ToString("0.#") + " MB"
-                : Size >= 1024 ? (Size / 1024.0).ToString("0.#") + " KB" : Size + " B";
-            return type + "  ·  " + size;
-        } }
+        public int DuplicateGroup { get; private set; }
+        internal Photo InDuplicateGroup(int number) {
+            var copy = (Photo)MemberwiseClone();
+            copy.DuplicateGroup = number;
+            return copy;
+        }
+
+        public string FileSize { get { return FormatSize(Size); } }
+        internal static string FormatSize(long bytes) {
+            if (bytes >= 1073741824) return (bytes / 1073741824.0).ToString("0.##") + " GB";
+            if (bytes >= 1048576) return (bytes / 1048576.0).ToString("0.#") + " MB";
+            return bytes >= 1024 ? (bytes / 1024.0).ToString("0.#") + " KB" : bytes + " B";
+        }
         public static Photo Temporary(string path) {
-            var f=new FileInfo(path);
+            return Temporary(new FileInfo(path));
+        }
+        internal static Photo Temporary(FileInfo f) {
             return new Photo {FilePath=f.FullName,Stamp=f.LastWriteTimeUtc.Ticks,Size=f.Exists?f.Length:0,Missing=!f.Exists};
         }
     }
@@ -33,11 +42,19 @@ namespace FrameShelf {
         readonly FileTransactionLock fileLock;
         readonly object gate = new object();
         public readonly string Home;
-        long revision;
+        long revision, galleryRevision;
+        long watchRevision;
+        IReadOnlyDictionary<string, bool> watchPaths;
         long DataVersion() { return long.Parse(db.Run("PRAGMA data_version")[0][0]); }
         public long Revision {get {lock(gate)return Interlocked.Read(ref revision)+DataVersion();}}
         internal long ExternalRevision { get { lock (gate) return DataVersion(); } }
-        void Changed(){Interlocked.Increment(ref revision);}
+        // Local preferences belong in backups but do not change the visible photo list.
+        // A different connection might have edited any table, so keep checking data_version.
+        internal long GalleryRevision { get { lock (gate) return galleryRevision + DataVersion(); } }
+        void Changed(bool gallery = true) {
+            Interlocked.Increment(ref revision);
+            if (gallery) galleryRevision++;
+        }
         const string Columns="p.id,p.path,p.favorite,p.missing,p.stamp,p.size,p.added,p.identity";
         public Library(string home) {
             Home=home; Directory.CreateDirectory(home);
@@ -60,6 +77,7 @@ namespace FrameShelf {
         static void UpgradeSchema(Database db) {
             string version = db.Run("PRAGMA user_version")[0][0];
             db.Run("CREATE TABLE IF NOT EXISTS move_proof(id TEXT PRIMARY KEY REFERENCES pending(id) ON DELETE CASCADE, digest TEXT NOT NULL)");
+            db.Run("CREATE INDEX IF NOT EXISTS members_by_photo ON members(photo)");
             if (version == "2") return;
             if (version != "0" && version != "1") throw new IOException("图库版本无法识别。");
             // Missing records may share their former path with a newly created file.
@@ -89,25 +107,98 @@ namespace FrameShelf {
             return db.Run(sql, Path.GetFullPath(path)).Select(Row).FirstOrDefault();
         } }
         public Photo ById(string id){lock(gate){return db.Run("SELECT "+Columns+" FROM photos p WHERE id=?",id).Select(Row).FirstOrDefault();}}
+        internal HashSet<string> AmbiguousFileIdentities() {
+            lock (gate) return new HashSet<string>(db.Run("SELECT identity FROM photos WHERE missing=0 AND identity<>'' " +
+                "GROUP BY identity HAVING COUNT(*)>1").Select(r => r[0]), StringComparer.Ordinal);
+        }
         public string Pref(string key,string fallback=""){lock(gate){var r=db.Run("SELECT value FROM prefs WHERE key=?",key);return r.Count==0?fallback:r[0][0];}}
-        public void SetPref(string key,string value){lock(gate){if(Pref(key)==value)return;db.Run("INSERT OR REPLACE INTO prefs VALUES(?,?)",key,value);Changed();}}
+        public void SetPref(string key,string value){lock(gate){if(Pref(key)==value)return;db.Run("INSERT OR REPLACE INTO prefs VALUES(?,?)",key,value);Changed(gallery: false);}}
+        internal IReadOnlyDictionary<string, bool> WatchPaths() {
+            lock (gate) {
+                long version = GalleryRevision;
+                if (watchPaths != null && watchRevision == version) return watchPaths;
+                var paths = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                var roots = Roots();
+                foreach (string root in roots) paths[root] = true;
+                var prefixes = roots.Select(root => root.TrimEnd('\\') + "\\").ToArray();
+                // Include missing files so a returning original outside the scan roots is noticed.
+                foreach (var row in db.Run("SELECT path FROM photos")) {
+                    string file = row[0];
+                    bool covered = false;
+                    foreach (string prefix in prefixes) {
+                        if (file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) { covered = true; break; }
+                    }
+                    if (!covered) paths[Path.GetDirectoryName(file)] = false;
+                }
+                watchRevision = version;
+                watchPaths = paths;
+                return paths;
+            }
+        }
+
         public List<string> Roots(){lock(gate){return db.Run("SELECT path FROM roots ORDER BY path").Select(r=>r[0]).ToList();}}
         public void AddRoot(string path){lock(gate){db.Run("INSERT OR IGNORE INTO roots VALUES(?)",Path.GetFullPath(path));Changed();}}
         public void RemoveRoot(string path){lock(gate){db.Run("DELETE FROM roots WHERE path=?",path);Changed();}}
-        public List<string[]> Albums(){lock(gate){return db.Run("SELECT id,name FROM albums ORDER BY name COLLATE NOCASE");}}
+        public List<string[]> Albums() { lock(gate) {
+            return db.Run("SELECT id,name,(SELECT COUNT(*) FROM members WHERE album=albums.id) FROM albums ORDER BY name COLLATE NOCASE");
+        } }
+        internal string[] GalleryCounts() { lock(gate) {
+            return db.Run("SELECT COUNT(*),COALESCE(SUM(favorite),0) FROM photos")[0];
+        } }
         public string AddAlbum(string name){lock(gate){if(string.IsNullOrWhiteSpace(name))throw new ArgumentException("请输入收藏夹名称。");string id=Guid.NewGuid().ToString("N");db.Run("INSERT INTO albums VALUES(?,?)",id,name.Trim());Changed();return id;}}
         public void RenameAlbum(string id,string name){lock(gate){if(string.IsNullOrWhiteSpace(name))return;db.Run("UPDATE albums SET name=? WHERE id=?",name.Trim(),id);Changed();}}
         public void DeleteAlbum(string id){lock(gate){db.Run("DELETE FROM albums WHERE id=?",id);Changed();}}
-        public void Group(string album,IEnumerable<string> ids,bool add){lock(gate){db.Transaction(delegate{
+        public void Group(string album,IEnumerable<string> ids,bool add){lock(gate)using(fileLock.Enter()){db.Transaction(delegate{
             foreach(string id in ids) {
                 if(add) {db.Run("UPDATE photos SET favorite=1 WHERE id=?",id);db.Run("INSERT OR IGNORE INTO members VALUES(?,?)",album,id);}
                 else db.Run("DELETE FROM members WHERE album=? AND photo=?",album,id);
             }
         });Changed();}}
-        public void Favorite(IEnumerable<string> ids,bool value){lock(gate){db.Transaction(delegate{
-            foreach(string id in ids){db.Run("UPDATE photos SET favorite=? WHERE id=?",value?1:0,id);if(!value)db.Run("DELETE FROM members WHERE photo=?",id);}
-        });Changed();}}
-        public void GroupMany(IEnumerable<string> albums,IEnumerable<string> ids){lock(gate){db.Transaction(delegate{
+        internal sealed class FavoriteChange {
+            internal readonly bool Added;
+            internal readonly Dictionary<string, string[]> Albums = new Dictionary<string, string[]>();
+            internal FavoriteChange(bool added) { Added = added; }
+        }
+
+        internal FavoriteChange Favorite(IEnumerable<string> ids, bool add) {
+            lock (gate) using (fileLock.Enter()) {
+                var change = new FavoriteChange(add);
+                db.Transaction(() => {
+                    foreach (string id in ids) {
+                        // A mixed selection may contain favorites that should survive Undo.
+                        if (db.Run("SELECT 1 FROM photos WHERE id=? AND favorite=?", id, add ? 0 : 1).Count == 0) continue;
+                        change.Albums[id] = add ? Array.Empty<string>() :
+                            db.Run("SELECT album FROM members WHERE photo=?", id).Select(r => r[0]).ToArray();
+                        db.Run("UPDATE photos SET favorite=? WHERE id=?", add ? 1 : 0, id);
+                        if (!add) db.Run("DELETE FROM members WHERE photo=?", id);
+                    }
+                });
+                if (change.Albums.Count > 0) Changed();
+                return change;
+            }
+        }
+
+        internal bool UndoFavorite(FavoriteChange change) {
+            lock (gate) using (fileLock.Enter()) {
+                bool applied = false;
+                db.Transaction(() => {
+                    // Avoid overwriting a newer favorite or album edit made in another window.
+                    foreach (string id in change.Albums.Keys) {
+                        if (db.Run("SELECT 1 FROM photos WHERE id=? AND favorite=? AND NOT EXISTS " +
+                            "(SELECT 1 FROM members WHERE photo=photos.id)", id, change.Added ? 1 : 0).Count == 0) return;
+                    }
+                    foreach (var entry in change.Albums) {
+                        db.Run("UPDATE photos SET favorite=? WHERE id=?", change.Added ? 0 : 1, entry.Key);
+                        foreach (string album in entry.Value)
+                            db.Run("INSERT INTO members(album,photo) SELECT id,? FROM albums WHERE id=?", entry.Key, album);
+                    }
+                    applied = true;
+                });
+                if (applied) Changed();
+                return applied;
+            }
+        }
+        public void GroupMany(IEnumerable<string> albums,IEnumerable<string> ids){lock(gate)using(fileLock.Enter()){db.Transaction(delegate{
             foreach(string id in ids){
                 db.Run("UPDATE photos SET favorite=1 WHERE id=?",id);
                 foreach(string album in albums)db.Run("INSERT OR IGNORE INTO members VALUES(?,?)",album,id);
@@ -127,6 +218,45 @@ namespace FrameShelf {
             var p=ByPath(path);
             return p!=null && !p.Missing && IsSameFile(p) ? p : Photo.Temporary(path);
         }
+        internal List<Photo> PreviewSiblings(Photo first, CancellationToken token) {
+            // DirectoryInfo supplies metadata for unindexed files without opening each path again.
+            var folder = new DirectoryInfo(Path.GetDirectoryName(first.FilePath));
+            var items = new List<Photo> { first };
+            const int batchSize = 128;
+            var batch = new List<FileInfo>(batchSize);
+            foreach (var file in folder.EnumerateFiles()) {
+                token.ThrowIfCancellationRequested();
+                if (!Supported(file.Name) || string.Equals(file.FullName, first.FilePath, StringComparison.OrdinalIgnoreCase)) continue;
+                batch.Add(file);
+                if (batch.Count == batchSize) {
+                    AppendPreviews(batch, items, token);
+                    batch.Clear();
+                }
+            }
+            if (batch.Count > 0) AppendPreviews(batch, items, token);
+            token.ThrowIfCancellationRequested();
+            return items.OrderBy(p => p.Name, FileNameOrder.Logical).ThenBy(p => p.FilePath, StringComparer.Ordinal).ToList();
+        }
+
+        void AppendPreviews(List<FileInfo> files, List<Photo> items, CancellationToken token) {
+            var paths = files.Select(f => f.FullName).ToArray();
+            var parameters = string.Join(",", Enumerable.Repeat("?", paths.Length));
+            var sql = "SELECT " + Columns + " FROM photos p WHERE p.missing=0 AND p.path IN (" + parameters + ")";
+            var indexed = new Dictionary<string, Photo>(StringComparer.OrdinalIgnoreCase);
+            lock (gate) {
+                foreach (var row in db.Run(sql, paths)) indexed[row[1]] = Row(row);
+            }
+            foreach (var file in files) {
+                token.ThrowIfCancellationRequested();
+                try {
+                    Photo photo;
+                    items.Add(indexed.TryGetValue(file.FullName, out photo) && IsSameFile(photo)
+                        ? photo : Photo.Temporary(file));
+                } catch (IOException) { }
+                  catch (UnauthorizedAccessException) { }
+            }
+        }
+
         public static bool Supported(string path){string ext=Path.GetExtension(path).ToLowerInvariant();return ext==".png"||ext==".jpg"||ext==".jpeg"||ext==".webp";}
         [StructLayout(LayoutKind.Sequential)] struct FileInfoNative{public uint attributes; public System.Runtime.InteropServices.ComTypes.FILETIME creation,access,write; public uint volume,highSize,lowSize,links,highId,lowId;}
         [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle file,out FileInfoNative info);
@@ -142,20 +272,30 @@ namespace FrameShelf {
         static bool MatchesIndexedFile(string path, Photo indexed) {
             // Path is an exact match. Check identity and metadata from the same open handle;
             // size and timestamp alone cannot distinguish a same-name replacement.
-            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                FileInfoNative i;
-                if (!GetFileInformationByHandle(stream.SafeFileHandle, out i)) return false;
-                long size = ((long)i.highSize << 32) | i.lowSize;
-                long writeTime = ((long)i.write.dwHighDateTime << 32) | (uint)i.write.dwLowDateTime;
-                return size == indexed.Size && writeTime == indexed.Stamp - WindowsFileTimeEpoch &&
-                    FileKey(i) == indexed.Identity;
-            }
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                return MatchesIndexedFile(stream, indexed);
         }
 
+        internal static bool MatchesIndexedFile(FileStream stream, Photo indexed) {
+            FileInfoNative i;
+            if (!GetFileInformationByHandle(stream.SafeFileHandle, out i)) return false;
+            long size = ((long)i.highSize << 32) | i.lowSize;
+            long writeTime = ((long)i.write.dwHighDateTime << 32) | (uint)i.write.dwLowDateTime;
+            return size == indexed.Size && writeTime == indexed.Stamp - WindowsFileTimeEpoch &&
+                FileKey(i) == indexed.Identity;
+        }
         static readonly long WindowsFileTimeEpoch = DateTime.FromFileTimeUtc(0).Ticks;
         public Photo Track(string path) { lock (gate) using (fileLock.Enter()) return TrackFile(path); }
 
         Photo TrackFile(string path, bool inTransaction = false, string expectedIdentity = null) {
+            bool written;
+            var photo = TrackFile(path, inTransaction, expectedIdentity, out written);
+            if (written && !inTransaction) Changed();
+            return photo;
+        }
+
+        Photo TrackFile(string path, bool inTransaction, string expectedIdentity, out bool written) {
+            written = false;
             if (!Supported(path)) throw new IOException("图片格式不受支持。");
             var file = new FileInfo(path);
             // Keep the path and image stable while reading metadata and updating the index.
@@ -199,9 +339,42 @@ namespace FrameShelf {
                 };
                 if (displaced != null && !inTransaction) db.Transaction(store);
                 else store();
-                Changed();
+                written = true;
                 return ById(id);
             }
+        }
+
+        // Keep write transactions short so browsing and other windows can interleave.
+        const int ScanBatchSize = 32;
+        bool IndexBatch(List<string> paths, CancellationToken token) {
+            if (paths.Count > 1) {
+                try {
+                    lock (gate) using (fileLock.Enter()) {
+                        bool changed = false;
+                        db.Transaction(() => {
+                            foreach (string path in paths) {
+                                token.ThrowIfCancellationRequested();
+                                bool written;
+                                TrackFile(path, true, null, out written);
+                                changed |= written;
+                            }
+                        });
+                        if (changed) Changed();
+                    }
+                    return false;
+                } catch (IOException) { }
+                  catch (UnauthorizedAccessException) { }
+                // Rollback covers the whole batch, including displaced originals. Retry
+                // independently so a locked or incomplete file cannot block its neighbors.
+            }
+            bool retry = false;
+            foreach (string path in paths) {
+                token.ThrowIfCancellationRequested();
+                try { Track(path); }
+                catch (IOException) { retry = true; }
+                catch (UnauthorizedAccessException) { }
+            }
+            return retry;
         }
         static IEnumerable<string> Files(string root){
             var pending=new Stack<string>();pending.Push(root);
@@ -223,15 +396,22 @@ namespace FrameShelf {
             var indexed = verifyEveryRow ? null : previous
                 .Where(p => !p.Missing && p.Size > 0 && !string.IsNullOrEmpty(p.Identity))
                 .ToDictionary(p => p.FilePath, StringComparer.Ordinal);
+            var pending = new List<string>(ScanBatchSize);
             var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach(var root in Roots())foreach(var path in Files(root)){
                 token.ThrowIfCancellationRequested();if(!seen.Add(path))continue;
                 try {
                     Photo snapshot;
                     if (indexed != null && indexed.TryGetValue(path, out snapshot) && MatchesIndexedFile(path, snapshot)) continue;
-                    Track(path);
-                } catch(IOException){retry=true;}catch(UnauthorizedAccessException){}
+                    if (verifyEveryRow) { Track(path); continue; }
+                } catch(IOException){retry=true;continue;}catch(UnauthorizedAccessException){continue;}
+                pending.Add(path);
+                if (pending.Count == ScanBatchSize) {
+                    retry |= IndexBatch(pending, token);
+                    pending.Clear();
+                }
             }
+            if (pending.Count > 0) retry |= IndexBatch(pending, token);
             var missingParents=new Dictionary<string,HashSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach(var p in previous){
                 token.ThrowIfCancellationRequested();if(seen.Contains(p.FilePath))continue;
@@ -329,6 +509,15 @@ namespace FrameShelf {
         }
         void FinishMove(string id,string dest){db.Transaction(delegate{db.Run("UPDATE photos SET path=?,identity='',missing=0,stamp=-1 WHERE id=?",dest,id);TrackFile(dest, inTransaction: true);db.Run("DELETE FROM pending WHERE id=?",id);});Changed();}
         public void Recycle(Photo p){lock(gate)using(fileLock.Enter()){
+            if (p.DuplicateGroup > 0) {
+                var current = ById(p.Id);
+                if (current == null || current.Favorite != p.Favorite || string.IsNullOrEmpty(p.Identity) ||
+                    !MatchesIndexedFile(p.FilePath, p))
+                    throw new IOException("文件或收藏状态已变化，请重新比对。");
+                // The active search may hide another path to the same original.
+                if (db.Run("SELECT 1 FROM photos WHERE identity=? AND missing=0 AND id<>? LIMIT 1", p.Identity, p.Id).Count != 0)
+                    throw new IOException("图库中存在同一文件的其他路径，未移到回收站。");
+            }
             p=RequireOriginal(p);
             db.Run("INSERT OR REPLACE INTO pending VALUES(?,?,?)",p.Id,p.FilePath,"");
             try{ShellFiles.Recycle(p.FilePath);}catch{db.Run("DELETE FROM pending WHERE id=?",p.Id);throw;}
@@ -359,7 +548,7 @@ namespace FrameShelf {
             }
             db.Run("DELETE FROM pending WHERE id=?",r[0]);
         }
-        public void RememberTarget(string path){lock(gate){db.Run("INSERT OR REPLACE INTO recent VALUES(?,?)",path,DateTime.UtcNow.Ticks);Changed();}}
+        public void RememberTarget(string path){lock(gate){db.Run("INSERT OR REPLACE INTO recent VALUES(?,?)",path,DateTime.UtcNow.Ticks);Changed(gallery: false);}}
         public List<string> Targets(){lock(gate){return db.Run("SELECT path FROM recent ORDER BY used DESC LIMIT 5").Select(r=>r[0]).ToList();}}
         public bool HasBackupContent { get { lock(gate) {
             return db.Run("SELECT EXISTS(SELECT 1 FROM photos) OR EXISTS(SELECT 1 FROM albums) OR EXISTS(SELECT 1 FROM roots)")[0][0]=="1";

@@ -10,7 +10,7 @@ DisableWelcomePage=no
 DisableDirPage=auto
 UsePreviousAppDir=yes
 WizardStyle=classic
-SetupIconFile=..\src\branding\FrameShelf.ico
+SetupIconFile=..\src\branding\FrameShelf-studio.ico
 ShowLanguageDialog=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
@@ -41,6 +41,11 @@ zh.LibraryDirectory=请选择独立的程序目录，不要选用现有帧集图
 
 en.ExistingDirectory=Uninstall the current FrameShelf program first to change its installation folder.
 zh.ExistingDirectory=升级会保留原安装目录。若要更换目录，请先卸载当前程序，再重新安装。
+
+en.UninstallFileBusy=Close the FrameShelf uninstall window, wait for it to exit, then retry. If you cannot find the window, save your work and restart Windows before trying again. Setup has not changed the installed files.
+zh.UninstallFileBusy=帧集的卸载文件仍被占用。请关闭帧集卸载窗口，等待卸载程序退出后重试。若找不到窗口，请保存工作并重启 Windows 后再安装。安装程序尚未更改已安装的文件。
+en.UninstallFileAccess=Windows cannot update the FrameShelf uninstall files. Close the FrameShelf uninstaller and check write access to the installation folder before retrying.
+zh.UninstallFileAccess=Windows 无法更新帧集的卸载文件。请关闭帧集卸载程序，并检查安装目录的写入权限后重试。
 
 [Files]
 Source: "{#PayloadDirectory}\FrameShelf.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -104,6 +109,69 @@ begin
     Result := SetupBlock('NewerVersion');
 end;
 
+{ The generated uninstaller is outside [Files]. Restart Manager may miss it
+  and a late rename failure rolls back existing shortcuts and associations. }
+{ Inno Setup 6.7 uses 32-bit script handles even for an x64 payload. }
+function OpenForProbe(FileName: String; Access, Share: Cardinal;
+  Security: LongInt; Disposition, Flags: Cardinal; Template: LongInt): LongInt;
+  external 'CreateFileW@kernel32.dll stdcall setuponly';
+function CloseProbe(Handle: LongInt): Integer;
+  external 'CloseHandle@kernel32.dll stdcall setuponly';
+
+const
+  ProbeWriteAccess = $40000000;
+  ProbeDeleteAccess = $00010000;
+  ProbeShareAll = 7;
+  ProbeExisting = 3;
+
+function CheckUninstallFile(const Path: String; ReplaceFile: Boolean): String;
+var
+  Access: Cardinal;
+  Handle: LongInt;
+  ErrorCode: Integer;
+begin
+  Result := '';
+  Access := ProbeWriteAccess;
+  if ReplaceFile then
+    Access := Access or ProbeDeleteAccess;
+  { Opening an existing file does not truncate, create or delete it. A running
+    executable can allow DELETE access while still refusing write access. }
+  Handle := OpenForProbe(Path, Access, ProbeShareAll, 0, ProbeExisting, 0, 0);
+  if Handle <> -1 then
+  begin
+    CloseProbe(Handle);
+    Exit;
+  end;
+  ErrorCode := DLLGetLastError;
+  if (ErrorCode = 2) or (ErrorCode = 3) then
+    Exit;
+  Log(Format('FrameShelf uninstall file preflight failed (%d): %s', [ErrorCode, Path]));
+  if (ErrorCode = 32) or (ErrorCode = 33) then
+    Result := CustomMessage('UninstallFileBusy')
+  else
+    Result := CustomMessage('UninstallFileAccess');
+  Result := Result + #13#10#13#10 + Path + #13#10 + SysErrorMessage(ErrorCode);
+end;
+
+function CheckPreviousUninstaller(const Target: String): String;
+var
+  Key, Uninstaller: String;
+begin
+  Result := '';
+  { The Windows uninstall key survives even if rollback removed our Inno key.
+    Use the registered filename, including custom paths and numbered suffixes. }
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\' +
+    ExpandConstant('{#SetupSetting("AppId")}') + '_is1';
+  if not RegQueryStringValue(HKCU, Key, 'UninstallString', Uninstaller) then
+    Exit;
+  Uninstaller := RemoveQuotes(Uninstaller);
+  if CompareText(AddBackslash(ExtractFileDir(Uninstaller)), Target) <> 0 then
+    Exit;
+  Result := CheckUninstallFile(Uninstaller, True);
+  if Result = '' then
+    Result := CheckUninstallFile(ChangeFileExt(Uninstaller, '.dat'), False);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Target, LibraryFolder, InstalledFolder: String;
@@ -115,5 +183,7 @@ begin
     Result := CustomMessage('LibraryDirectory')
   else if RegQueryStringValue(HKCU, 'Software\FrameShelf\Inno', 'InstallPath', InstalledFolder) and
           (CompareText(Target, AddBackslash(ExpandFileName(InstalledFolder))) <> 0) then
-    Result := CustomMessage('ExistingDirectory');
+    Result := CustomMessage('ExistingDirectory')
+  else
+    Result := CheckPreviousUninstaller(Target);
 end;

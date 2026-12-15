@@ -15,6 +15,11 @@ namespace FrameShelf {
             menu.Items.Add(item);
         }
 
+        static void RevealFile(Photo photo) {
+            if (!File.Exists(photo.FilePath)) throw new FileNotFoundException("找不到原文件。", photo.FilePath);
+            using (Process.Start("explorer.exe", "/select,\"" + photo.FilePath + "\"")) { }
+        }
+
         void OpenGalleryMenu(FrameworkElement owner, PlacementMode placement) {
             var selected = gallery.SelectedItems.Cast<Photo>().ToList();
             if (selected.Count == 0) return;
@@ -24,10 +29,7 @@ namespace FrameShelf {
                 var photo = selected[0];
                 if (!SelectionActive) AddMenuItem(menu, "打开大图", () => OpenGalleryPhoto(photo));
                 AddMenuItem(menu, "复制文件路径", () => Clipboard.SetText(photo.FilePath));
-                if (!photo.Missing) AddMenuItem(menu, "在资源管理器中显示", () => {
-                    if (!File.Exists(photo.FilePath)) throw new FileNotFoundException("找不到原文件。", photo.FilePath);
-                    using (Process.Start("explorer.exe", "/select,\"" + photo.FilePath + "\"")) { }
-                });
+                if (!photo.Missing) AddMenuItem(menu, "在资源管理器中显示", () => RevealFile(photo));
                 menu.Items.Add(new Separator());
             }
             bool add = selected.Any(p => !p.Favorite);
@@ -41,14 +43,55 @@ namespace FrameShelf {
             menu.IsOpen = true;
         }
 
+        readonly System.Windows.Threading.DispatcherTimer favoriteTimeout =
+            new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+        Library.FavoriteChange lastFavorite;
+
+        void ConfigureFavoriteNotice() {
+            var notice = Find<Border>("FavoriteNotice");
+            Bind("UndoFavorite", UndoLastFavorite);
+            favoriteTimeout.Tick += (s,e) => {
+                if (!notice.IsMouseOver && !notice.IsKeyboardFocusWithin) DismissFavoriteNotice();
+            };
+            Find<Grid>("LibraryPage").IsVisibleChanged += (s,e) => {
+                if (!(bool)e.NewValue) DismissFavoriteNotice();
+            };
+            Closed += (s,e) => favoriteTimeout.Stop();
+        }
+
+        void DismissFavoriteNotice() {
+            favoriteTimeout.Stop();
+            lastFavorite = null;
+            Find<Border>("FavoriteNotice").Visibility = Visibility.Collapsed;
+        }
+
+        void ShowFavoriteNotice(string message, Library.FavoriteChange change = null) {
+            lastFavorite = change;
+            Find<TextBlock>("FavoriteMessage").Text = message;
+            Find<Button>("UndoFavorite").Visibility = change == null ? Visibility.Collapsed : Visibility.Visible;
+            Find<Border>("FavoriteNotice").Visibility = Visibility.Visible;
+            favoriteTimeout.Stop();
+            favoriteTimeout.Start();
+        }
+
         void FavoriteGallerySelection(List<Photo> selected) {
             if (selected.Count == 0) return;
             bool add = selected.Any(p => !p.Favorite);
-            library.Favorite(selected.Select(p => p.Id), add);
+            var change = library.Favorite(selected.Select(p => p.Id), add);
             RefreshGallery(CurrentAnchor());
-            Find<TextBlock>("Status").Text = add ? "已加入我的收藏" : "已取消收藏";
+            if (change.Albums.Count == 0) { DismissFavoriteNotice(); return; }
+            string count = change.Albums.Count > 1 ? " · " + change.Albums.Count + " 张" : "";
+            ShowFavoriteNotice((add ? "已加入我的收藏" : "已取消收藏") + count, change);
         }
 
+        void UndoLastFavorite() {
+            if (lastFavorite == null || batchActive || restoring) return;
+            bool applied = library.UndoFavorite(lastFavorite);
+            if (Find<Button>("UndoFavorite").IsKeyboardFocused) gallery.Focus();
+            DismissFavoriteNotice();
+            RefreshGallery(CurrentAnchor());
+            if (!applied) ShowFavoriteNotice("收藏状态已变化，无法撤销");
+        }
         void CreateAlbum() { EditAlbum(null); }
 
         string EditAlbum(string[] album) {

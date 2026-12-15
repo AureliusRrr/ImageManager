@@ -34,6 +34,7 @@ namespace FrameShelf {
         }
 
         void PrepareGalleryExport(object sender, MouseButtonEventArgs e) {
+            if (IsHeartHit(e.OriginalSource as DependencyObject)) { ClearFileExport(); return; }
             var photo = PhotoAt(e.OriginalSource as DependencyObject);
             PrepareExport(gallery, e, photo);
             if (exportSource == gallery && SelectionActive && gallery.SelectedItems.Contains(photo)) {

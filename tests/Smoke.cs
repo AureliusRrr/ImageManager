@@ -19,11 +19,29 @@ namespace FrameShelf {
             string demo = Path.GetFullPath(args[1]);
             Directory.CreateDirectory(output);
             string fixtures = Directory.CreateDirectory(Path.Combine(output, "pictures")).FullName;
+            if (args.Length == 3 && args[2] == "--measure-duplicate-sort") {
+                MeasureDuplicateSort(output, demo);
+                return 0;
+            }
+            if (args.Length == 3 && args[2] == "--measure-siblings") {
+                MeasureSiblings(output);
+                return 0;
+            }
+            if (args.Length == 3 && args[2] == "--measure-thumbnails") {
+                MeasureThumbnails(output, demo).GetAwaiter().GetResult();
+                return 0;
+            }
             if (args.Length == 3 && args[2] == "--measure-idle-scan") {
                 MeasureIdleScans(output);
                 return 0;
             }
             CheckGalleryQuery();
+            CheckWatchPaths(output, demo);
+            CheckBatchScan(output);
+            CheckSiblings(output);
+            CheckDuplicates(output);
+            CheckDuplicateAliases(output);
+            CheckDuplicateJunction(output);
             if(args.Length == 3 && args[2] == "--data-only"){
                 File.Copy(Path.Combine(demo,"study-1.jpg"),Path.Combine(fixtures,"样本-1.jpg"));
                 CheckUpgradeAndRecovery(output,fixtures);
@@ -43,7 +61,9 @@ namespace FrameShelf {
             CheckThumbnailDimensions(output);
             CheckJpegOrientation(output);
             CheckThumbnailCache(output);
+            CheckMemoryThumbnails(output).GetAwaiter().GetResult();
             CheckFavoritePreservesWorkflow(output);
+            CheckFavoriteUndo(output, fixtures);
             bool checkWebp = args.Length != 3 || args[2] != "--without-webp";
             if (checkWebp) {
                 var webpFixtures = new[] {
@@ -263,6 +283,284 @@ namespace FrameShelf {
             }
         }
 
+        static void MeasureDuplicateSort(string output, string demo) {
+            string folder = Directory.CreateDirectory(Path.Combine(output, "repeat-pictures")).FullName;
+            string[] samples = Directory.GetFiles(demo, "*.jpg");
+            var token = System.Threading.CancellationToken.None;
+            using (var library = new Library(Path.Combine(output, "sort-library"))) {
+                for (int i = 0; i < 360; i++) File.Copy(samples[i % samples.Length], Path.Combine(folder, "picture-" + i + ".jpg"));
+                library.AddRoot(folder);
+                library.Scan(token);
+                var photos = library.List("recent");
+                var snapshot = DuplicateSearch.Run(photos, token);
+                Assert(photos.Count == 360 && snapshot.Photos.Count == photos.Count, "benchmark compares 360 indexed copies");
+                snapshot.Reorder(photos, GallerySort.Name);
+                foreach (var sort in new[] {GallerySort.Name, GallerySort.Modified, GallerySort.Oldest, GallerySort.Largest, GallerySort.Newest}) {
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    var full = DuplicateSearch.Run(GalleryQuery.Apply(photos, "", sort, FileAvailability.Duplicates), token);
+                    double fullMs = timer.Elapsed.TotalMilliseconds;
+                    timer.Restart();
+                    snapshot = snapshot.Reorder(photos, sort);
+                    double sortMs = timer.Elapsed.TotalMilliseconds;
+                    Assert(snapshot.Photos.Select(p => p.Id).SequenceEqual(full.Photos.Select(p => p.Id)) &&
+                        snapshot.Photos.Select(p => p.DuplicateGroup).SequenceEqual(full.Photos.Select(p => p.DuplicateGroup)) &&
+                        snapshot.ExtraCopies.Select(p => p.Id).SequenceEqual(full.ExtraCopies.Select(p => p.Id)),
+                        "in-memory order, groups and suggestions match a full scan for " + sort);
+                    Console.WriteLine("duplicate sort {0}: rescan={1:F3} ms, reorder={2:F3} ms", sort, fullMs, sortMs);
+                }
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern bool CreateHardLink(string newFileName, string existingFileName, IntPtr reserved);
+
+        static void CheckDuplicateJunction(string output) {
+            string alias = Path.Combine(output, "duplicate-root-junction");
+            if (Environment.GetEnvironmentVariable("FRAMESHELF_TEST_JUNCTION") != "1") return;
+            string original = Path.Combine(output, "duplicate-real-root");
+            Assert(Directory.Exists(original) && (File.GetAttributes(alias) & FileAttributes.ReparsePoint) != 0,
+                "Windows smoke fixture has an actual directory junction");
+            var token = System.Threading.CancellationToken.None;
+            var path = Path.Combine(original, "only-copy.png");
+            File.WriteAllBytes(path, new byte[] { 11, 4, 71 });
+            var hash = Sha256(path);
+            using (var lib = new Library(Path.Combine(output, "duplicate-junction-library"))) {
+                lib.AddRoot(original);
+                lib.AddRoot(alias);
+                lib.Scan(token);
+                var indexed = lib.List("recent");
+                Assert(indexed.Count == 2 && indexed.Select(p => p.Id).Distinct().Count() == 2 &&
+                    !string.IsNullOrEmpty(indexed[0].Identity) && indexed[0].Identity == indexed[1].Identity,
+                    "explicit real and junction roots index two paths to one physical file");
+                var review = DuplicateSearch.Run(indexed, token, indexedAliases: lib.AmbiguousFileIdentities());
+                Assert(review.Groups == 0 && review.Skipped == 2,
+                    "a Windows junction does not create a retained duplicate");
+                bool refused = false;
+                try { lib.Recycle(indexed[0].InDuplicateGroup(1)); }
+                catch (IOException error) { refused = error.Message.Contains("其他路径"); }
+                Assert(refused && Sha256(path).SequenceEqual(hash) &&
+                    Sha256(Path.Combine(alias, "only-copy.png")).SequenceEqual(hash),
+                    "rejecting a junction alias keeps the only original byte-for-byte");
+            }
+        }
+
+        static void CheckDuplicateAliases(string output) {
+            string root = Directory.CreateDirectory(Path.Combine(output, "duplicate-aliases")).FullName;
+            var token = System.Threading.CancellationToken.None;
+            using (var lib = new Library(Path.Combine(output, "duplicate-aliases-library"))) {
+                string source = Path.Combine(root, "source.png"), alias = Path.Combine(root, "alias.png"),
+                    other = Path.Combine(root, "independent.png");
+                File.WriteAllBytes(source, new byte[] {17, 31, 5});
+                Assert(CreateHardLink(alias, source, IntPtr.Zero), "test fixture creates an NTFS hard link");
+                File.Copy(source, other);
+                var original = lib.Track(source);
+                var linked = lib.Track(alias);
+                var independent = lib.Track(other);
+                Assert(original.Id != linked.Id && original.Identity == linked.Identity &&
+                    original.Identity != independent.Identity, "separate indexed paths can share a physical identity");
+                var all = DuplicateSearch.Run(new List<Photo> { original, linked, independent }, token);
+                Assert(all.Groups == 0 && all.Skipped == 2, "aliases never count as independent keepers or excess copies");
+                var scoped = new List<Photo> { independent, original };
+                var filtered = DuplicateSearch.Run(scoped, token, indexedAliases: lib.AmbiguousFileIdentities());
+                Assert(filtered.Groups == 0 && filtered.Skipped == 1, "the review also excludes aliases outside the current filter");
+                filtered = DuplicateSearch.Run(scoped, token); // Simulate stale knowledge of the global index.
+                Assert(filtered.Groups == 1 && filtered.ExtraCopies.Single().Id == original.Id,
+                    "the indexed alias may be outside the current comparison scope");
+                filtered.VerifyForRecycle(filtered.ExtraCopies, token);
+                bool refused = false;
+                try { lib.Recycle(filtered.ExtraCopies.Single()); }
+                catch (IOException error) { refused = error.Message.Contains("其他路径"); }
+                Assert(refused && File.Exists(source) && File.Exists(alias) && File.Exists(other),
+                    "filesystem recycle rejects an alias hidden from the filtered review without modifying files");
+            }
+        }
+
+        static void CheckDuplicates(string output) {
+            string root = Directory.CreateDirectory(Path.Combine(output, "duplicates")).FullName;
+            var token = System.Threading.CancellationToken.None;
+            using (var lib = new Library(Path.Combine(output, "duplicates-library"))) {
+                var originals = new List<Photo>();
+                foreach (int value in new[] { 9, 4, 1, 4, 9, 9, 4 }) {
+                    string path = Path.Combine(root, "image-" + originals.Count + ".png");
+                    var bytes = new byte[130000];
+                    bytes[bytes.Length - 1] = (byte)value;
+                    File.WriteAllBytes(path, bytes);
+                    originals.Add(lib.Track(path));
+                }
+                File.Delete(originals[5].FilePath);
+                originals[6].Missing = true;
+                var found = DuplicateSearch.Run(originals, token);
+                Assert(found.Groups == 2 && found.Skipped == 1 && found.Photos.Select(p => p.Id)
+                    .SequenceEqual(new[] { 0, 4, 1, 3 }.Select(i => originals[i].Id)),
+                    "duplicates group by full contents in input order, skipping missing and unreadable paths");
+                Assert(found.Photos.Select(p => p.DuplicateGroup).SequenceEqual(new[] { 1, 1, 2, 2 }) &&
+                    originals.All(p => p.DuplicateGroup == 0), "duplicate numbers never leak into the unfiltered gallery");
+                Assert(MainWindow.RecyclePrompt(found.Photos.Take(3).ToList(), found.Photos).Contains("1 组") &&
+                    !MainWindow.RecyclePrompt(found.Photos.Take(1).ToList(), found.Photos).Contains("全部副本"),
+                    "recycle prompt warns only when all displayed copies of a group are selected");
+                Assert(found.ExtraCopies.Select(p => p.Id).SequenceEqual(new[] { originals[4].Id, originals[3].Id }),
+                    "copy suggestions leave the first item of each unstarred group alone");
+                found.VerifyForRecycle(found.ExtraCopies, token);
+                found.VerifyForRecycle(found.Photos, token); // A confirmed whole group of independent files remains valid.
+                originals[4].Favorite = originals[1].Favorite = originals[3].Favorite = true;
+                var starred = found.Reorder(originals, GallerySort.Newest);
+                Assert(starred.ExtraCopies.Single().Id == originals[0].Id && !starred.ExtraCopies.Any(p => p.Favorite),
+                    "all favorites are kept even when the first copy is not a favorite");
+                originals[4].Favorite = originals[1].Favorite = originals[3].Favorite = false;
+                using (File.Open(originals[0].FilePath, FileMode.Open, FileAccess.Write, FileShare.None)) {
+                    var reversed = found.Reorder(originals.AsEnumerable().Reverse().ToList(), GallerySort.Newest);
+                    Assert(reversed.Skipped == 1 && reversed.Photos.Count == 4 &&
+                        reversed.ExtraCopies.Select(p => p.Id).SequenceEqual(new[] { originals[0].Id, originals[1].Id }),
+                        "reordering uses the completed comparison without opening locked files");
+                    bool unavailable = false;
+                    try { found.VerifyForRecycle(found.ExtraCopies, token); }
+                    catch (IOException) { unavailable = true; }
+                    Assert(unavailable, "recycle preflight refuses an unreadable last keeper");
+                    var locked = DuplicateSearch.Run(originals, token);
+                    Assert(locked.Groups == 1 && locked.Skipped == 2, "a locked file cannot make a false duplicate pair");
+                }
+                var edited = originals[4];
+                byte[] originalBytes = File.ReadAllBytes(edited.FilePath);
+                var changedBytes = (byte[])originalBytes.Clone();
+                changedBytes[0] ^= 1;
+                File.WriteAllBytes(edited.FilePath, changedBytes);
+                File.SetLastWriteTimeUtc(edited.FilePath, new DateTime(edited.Stamp, DateTimeKind.Utc));
+                bool editedRejected = false;
+                try { found.VerifyForRecycle(found.ExtraCopies, token); }
+                catch (IOException) { editedRejected = true; }
+                Assert(editedRejected && File.ReadAllBytes(edited.FilePath).SequenceEqual(changedBytes),
+                    "preflight detects a changed selected file even with the same size and timestamp");
+                File.WriteAllBytes(edited.FilePath, originalBytes);
+                File.SetLastWriteTimeUtc(edited.FilePath, new DateTime(edited.Stamp, DateTimeKind.Utc));
+                var reordered = found.Reorder(originals, GallerySort.Name);
+                reordered.VerifyForRecycle(reordered.ExtraCopies, token);
+                bool stopped = false;
+                try { found.VerifyForRecycle(found.ExtraCopies, new System.Threading.CancellationToken(true)); }
+                catch (OperationCanceledException) { stopped = true; }
+                Assert(stopped && File.Exists(edited.FilePath), "canceling duplicate preflight does not modify files");
+                string replaced = originals[1].FilePath;
+                File.Move(replaced, replaced + ".bak");
+                File.Copy(replaced + ".bak", replaced);
+                File.SetLastWriteTimeUtc(replaced, new DateTime(originals[1].Stamp, DateTimeKind.Utc));
+                var stale = DuplicateSearch.Run(originals, token);
+                Assert(stale.Groups == 1 && stale.Skipped == 2, "replaced files with matching metadata are skipped");
+                bool canceled = false;
+                try { DuplicateSearch.Run(originals, new System.Threading.CancellationToken(true)); }
+                catch (OperationCanceledException) { canceled = true; }
+                Assert(canceled && lib.List("recent").Count == originals.Count, "a canceled comparison leaves library records intact");
+            }
+        }
+
+        static void CheckSiblings(string output) {
+            string folder = Directory.CreateDirectory(Path.Combine(output, "preview-目录")).FullName;
+            var token = System.Threading.CancellationToken.None;
+            var paths = Enumerable.Range(0, 140).Select(i => Path.Combine(folder, "it's-" + i + ".png")).ToArray();
+            byte[] image = Convert.FromBase64String(WorkflowPng);
+            foreach (var path in paths) File.WriteAllBytes(path, image);
+            File.WriteAllText(Path.Combine(folder, "skip.txt"), "ignored");
+            using (var lib = new Library(Path.Combine(output, "preview-index"))) {
+                var first = lib.PreviewFile(paths[10]);
+                var favorite = lib.SetFavorite(lib.PreviewFile(paths[139]), true);
+                var old = lib.SetFavorite(lib.PreviewFile(paths[2]), true);
+                File.Move(paths[2], paths[2] + ".bak");
+                File.Copy(paths[2] + ".bak", paths[2]);
+                long before = lib.Revision;
+                var items = lib.PreviewSiblings(first, token);
+                Assert(items.Select(p => p.FilePath).SequenceEqual(paths) && ReferenceEquals(first, items[10]),
+                    "multiple preview batches retain natural order, ignore non-images and keep the active photo");
+                Assert(items[139].Favorite && items[139].Id == favorite.Id && items[2].Id == null && !items[2].Favorite,
+                    "preview batches preserve indexed favorites but never transfer them to replacement files");
+                Assert(items[1].Size == image.Length && items[1].Stamp == File.GetLastWriteTimeUtc(paths[1]).Ticks &&
+                    lib.Revision == before && lib.List("recent").Count == 2 && lib.ById(old.Id).Favorite,
+                    "preview metadata is accurate and opening neighbors never imports them");
+                bool canceled = false;
+                try { lib.PreviewSiblings(first, new System.Threading.CancellationToken(true)); }
+                catch (OperationCanceledException) { canceled = true; }
+                Assert(canceled, "navigating away cancels sibling enumeration");
+            }
+        }
+
+        static void MeasureSiblings(string output) {
+            string folder = Directory.CreateDirectory(Path.Combine(output, "preview-benchmark")).FullName;
+            var token = System.Threading.CancellationToken.None;
+            byte[] image = Convert.FromBase64String(WorkflowPng);
+            for (int i = 0; i < 2000; i++) File.WriteAllBytes(Path.Combine(folder, i + ".png"), image);
+            using (var lib = new Library(Path.Combine(output, "preview-benchmark-index"))) {
+                var first = lib.PreviewFile(Path.Combine(folder, "0.png"));
+                for (int pass = 0; pass < 10; pass++) {
+                    bool baseline = pass % 2 == 0;
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    var photos = baseline ? Directory.EnumerateFiles(folder).Where(Library.Supported)
+                        .OrderBy(Path.GetFileName, FileNameOrder.Logical).ThenBy(p => p, StringComparer.Ordinal)
+                        .Select(p => p == first.FilePath ? first : lib.PreviewFile(p)).ToList()
+                        : lib.PreviewSiblings(first, token);
+                    timer.Stop();
+                    Assert(photos.Count == 2000 && photos[10].Name == "10.png", "complete ordered filmstrip");
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"siblings {(baseline ? "individual" : "batch")} {pass / 2}: wall={timer.Elapsed.TotalMilliseconds:F1} ms"));
+                }
+            }
+        }
+
+        static void CheckBatchScan(string output) {
+            string root = Directory.CreateDirectory(Path.Combine(output, "batch-import")).FullName;
+            string home = Path.Combine(output, "batch-import-library");
+            var token = System.Threading.CancellationToken.None;
+            var paths = Enumerable.Range(0, 70).Select(i => Path.Combine(root, i + ".png")).ToArray();
+            byte[] bytes = Convert.FromBase64String(WorkflowPng);
+            foreach (string path in paths) File.WriteAllBytes(path, bytes);
+            using (var lib = new Library(home)) {
+                lib.AddRoot(root);
+                using (File.Open(paths[10], FileMode.Open, FileAccess.Write, FileShare.None)) {
+                    Assert(lib.Scan(token), "an unfinished file requests another scan");
+                    Assert(lib.List("recent").Count == paths.Length - 1 && lib.ByPath(paths[10]) == null,
+                        "other files import exactly once across batch boundaries and a locked file");
+                }
+                Assert(!lib.Scan(token) && lib.List("recent").Count == paths.Length, "retry imports only the previously locked file");
+                long version = lib.Revision;
+                Assert(!lib.Scan(token) && version == lib.Revision, "an unchanged batched library stays idle");
+                bool canceled = false;
+                try { lib.Scan(new System.Threading.CancellationToken(true)); }
+                catch (OperationCanceledException) { canceled = true; }
+                Assert(canceled && version == lib.Revision, "a canceled scan leaves the library unchanged");
+            }
+        }
+
+        static void CheckWatchPaths(string output, string demo) {
+            string home = Path.Combine(output, "watch-library");
+            string root = Directory.CreateDirectory(Path.Combine(output, "watch-root")).FullName;
+            string nested = Directory.CreateDirectory(Path.Combine(root, "nested")).FullName;
+            string outside = Directory.CreateDirectory(root + "-other").FullName;
+            string source = Path.Combine(demo, "study-1.jpg");
+            string inside = Path.Combine(nested, "inside.jpg");
+            string external = Path.Combine(outside, "outside.jpg");
+            File.Copy(source, inside);
+            File.Copy(source, external);
+            using (var lib = new Library(home)) {
+                lib.AddRoot(root);
+                lib.Track(inside);
+                var initial = lib.WatchPaths();
+                Assert(initial.Count == 1 && initial[root], "a recursive watcher covers all nested pictures");
+                long before = lib.Revision;
+                lib.SetPref("viewer", "test-id");
+                Assert(lib.Revision != before && ReferenceEquals(initial, lib.WatchPaths()),
+                    "viewing preferences still trigger backups without rebuilding watch paths");
+                lib.Track(external);
+                var expanded = lib.WatchPaths();
+                Assert(expanded.Count == 2 && !expanded[outside], "a sibling with a common prefix needs its own nonrecursive watcher");
+                File.Delete(external);
+                lib.Scan(System.Threading.CancellationToken.None);
+                Assert(lib.ByPath(external).Missing && !lib.WatchPaths()[outside], "missing external pictures keep a watcher");
+                using (var other = new Library(home)) {
+                    other.RemoveRoot(root);
+                    var reduced = lib.WatchPaths();
+                    Assert(!reduced.ContainsKey(root) && !reduced[nested], "another connection changing roots invalidates the watch list");
+                    other.ForgetMissing(other.ByPath(external).Id);
+                    Assert(!lib.WatchPaths().ContainsKey(outside), "removing a directory's last record releases its watch");
+                }
+            }
+        }
+
         static void CheckGalleryQuery() {
             var newest = new Photo { FilePath = Path.Combine("旅行", "Sunrise.JPG"), Added = 3, Stamp = 10, Size = 11 };
             var portrait = new Photo { FilePath = Path.Combine("旅行", "Portrait.jpg"), Added = 2, Stamp = 20, Size = 30, Missing = true };
@@ -274,6 +572,20 @@ namespace FrameShelf {
             };
             Assert(GalleryQuery.Apply(numbered, "", GallerySort.Name, FileAvailability.All)
                 .SequenceEqual(new[] { numbered[2], numbered[1], numbered[0] }), "gallery sorts numbered file names as 1, 2, 10");
+            var city = new Photo { FilePath = @"D:\旅行\Tokyo Night 01.JPG" };
+            var other = new Photo { FilePath = @"D:\Tokyo Night\旅行 01.jpg.png" };
+            var split = new Photo { FilePath = @"D:\旅行\Tokyo 01 Night.jpg" };
+            var album = new List<Photo> { city, other, split };
+            Assert(GalleryQuery.Apply(album, "folder:旅行 NAME:\"tokyo night\" ext:.jpg 01", GallerySort.Newest, FileAvailability.All).Single() == city,
+                "scoped search combines phrases, extension and plain terms");
+            Assert(GalleryQuery.Apply(album, "name:旅行 folder:\"Tokyo Night\" ext:png", GallerySort.Newest, FileAvailability.All).Single() == other,
+                "file and folder terms search separate parts of the path");
+            Assert(GalleryQuery.Apply(album, "ext:jpg", GallerySort.Newest, FileAvailability.All).SequenceEqual(new[] { city, split }),
+                "extension matches only the final suffix");
+            Assert(GalleryQuery.Apply(album, "\"Tokyo Night", GallerySort.Newest, FileAvailability.All).SequenceEqual(new[] { city, other }),
+                "typing an unfinished phrase keeps contiguous matches");
+            Assert(GalleryQuery.Apply(album, @"""D:\旅行\Tokyo Night 01.JPG""", GallerySort.Newest, FileAvailability.All).Single() == city,
+                "quoted Windows paths retain the drive letter");
             var photos = new List<Photo> { newest, portrait, oldest };
             Assert(GalleryQuery.Apply(photos, "  .jpg  旅行\t", GallerySort.Name, FileAvailability.All).SequenceEqual(new[] { portrait, newest }),
                 "gallery search combines folder and file terms independently of case and sorts by name");
@@ -330,6 +642,64 @@ namespace FrameShelf {
             }
         }
 
+        static async Task MeasureThumbnails(string output, string demo) {
+            var token = System.Threading.CancellationToken.None;
+            var root = Path.Combine(output, "thumbs");
+            var cache = new ThumbnailCache(root);
+            var photos = Directory.GetFiles(demo, "*.jpg").Select(Photo.Temporary).ToArray();
+            Assert(photos.Length > 0, "thumbnail benchmark has sample files");
+            foreach (var photo in photos) {
+                photo.Id = Guid.NewGuid().ToString("N");
+                await cache.Load(photo, token);
+                await Imaging.LoadThumbnail(photo, root, token);
+            }
+            // Compare repeat visits with a warm disk cache, excluding the initial decode and writes.
+            for (int pass = 0; pass < 10; pass++) {
+                bool memory = pass % 2 != 0;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                for (int repeat = 0; repeat < 20; repeat++) {
+                    foreach (var photo in photos) {
+                        var bitmap = memory ? await cache.Load(photo, token) : await Imaging.LoadThumbnail(photo, root, token);
+                        if (bitmap == null) throw new InvalidOperationException("Missing thumbnail");
+                    }
+                }
+                clock.Stop();
+                Console.WriteLine(FormattableString.Invariant(
+                    $"thumbnails {(memory ? "memory" : "disk")} {pass / 2}: {photos.Length * 20} loads, wall={clock.Elapsed.TotalMilliseconds:F3} ms"));
+            }
+        }
+
+        static async Task CheckMemoryThumbnails(string output) {
+            string root = Path.Combine(output, "memory-thumbnails");
+            var token = System.Threading.CancellationToken.None;
+            var photos = Enumerable.Range(0, 3).Select(i => {
+                var photo = Photo.Temporary(Path.Combine(output, "portrait.png"));
+                photo.Id = Guid.NewGuid().ToString("N");
+                return photo;
+            }).ToArray();
+            var cache = new ThumbnailCache(root, 2 * 20 * 320 * 4);
+            var first = await cache.Load(photos[0], token);
+            var second = await cache.Load(photos[1], token);
+            photos[0].Favorite = true;
+            Assert(ReferenceEquals(first, await cache.Load(photos[0], token)), "favorite changes reuse decoded thumbnails");
+            await cache.Load(photos[2], token);
+            Assert(ReferenceEquals(first, await cache.Load(photos[0], token)), "recent thumbnail survives cache pressure");
+            Assert(!ReferenceEquals(second, await cache.Load(photos[1], token)), "least recently used thumbnail is evicted");
+            photos[0].Stamp++;
+            var updated = await cache.Load(photos[0], token);
+            Assert(!ReferenceEquals(first, updated), "new file version invalidates decoded thumbnail");
+            bool canceled = false;
+            try { await cache.Load(photos[0], new System.Threading.CancellationToken(true)); }
+            catch (OperationCanceledException) { canceled = true; }
+            Assert(canceled, "cancellation wins even on a thumbnail memory hit");
+            photos[0].Missing = true;
+            Assert(!ReferenceEquals(updated, await cache.Load(photos[0], token)), "missing originals use durable previews");
+            photos[0].Missing = false;
+            var small = new ThumbnailCache(root, 1);
+            Assert(!ReferenceEquals(await small.Load(photos[0], token), await small.Load(photos[0], token)),
+                "oversized thumbnails bypass the memory cache");
+        }
+
         static void CheckThumbnailCache(string output) {
             string root = Directory.CreateDirectory(Path.Combine(output, "thumbnail-cache")).FullName;
             string original = Path.Combine(output, "portrait.png");
@@ -364,6 +734,27 @@ namespace FrameShelf {
             using (var stream = File.OpenRead(path))
             using (var sha = System.Security.Cryptography.SHA256.Create())
                 return sha.ComputeHash(stream);
+        }
+
+        static void CheckFavoriteUndo(string output, string fixtures) {
+            using (var library = new Library(Path.Combine(output, "favorite-undo"))) {
+                string first = library.Track(Path.Combine(fixtures, "样本-1.jpg")).Id;
+                string second = library.Track(Path.Combine(fixtures, "样本-2.jpg")).Id;
+                string album = library.AddAlbum("作品");
+                string removed = library.AddAlbum("临时");
+                library.GroupMany(new[] { album, removed }, new[] { first });
+                var added = library.Favorite(new[] { first, second }, true);
+                Assert(library.UndoFavorite(added) && !library.ById(second).Favorite && library.ById(first).Favorite &&
+                    library.List(album).Single().Id == first, "undo of mixed selection leaves pre-existing favorites untouched");
+                var unstar = library.Favorite(new[] { first }, false);
+                library.DeleteAlbum(removed);
+                Assert(library.UndoFavorite(unstar) && library.List(album).Single().Id == first && library.Albums().Count == 1,
+                    "undo restores remaining album membership without recreating deleted albums");
+                var another = library.Favorite(new[] { second }, true);
+                using (var other = new Library(library.Home)) other.Group(album, new[] { second }, true);
+                Assert(!library.UndoFavorite(another) && library.List(album).Count == 2,
+                    "undo never removes a newer album assignment from another window");
+            }
         }
 
         static void CheckFavoritePreservesWorkflow(string output) {
@@ -431,8 +822,8 @@ namespace FrameShelf {
             var nav=Logical<ListBox>(layout).Single(x => x.Name == "SettingsNav");
             var body=Logical<ContentControl>(layout).Single(x => x.Name == "SettingsBody");
             Assert(nav.Items.Count==5 && nav.SelectedIndex==0, "settings opens on Appearance with five categories");
-            var theme=Logical<ComboBox>(body).Single(x => x.Name == "AppearanceTheme");
-            var density=Logical<ComboBox>(body).Single(x => x.Name == "AppearanceDensity");
+            var theme=Logical<ListBox>(body).Single(x => x.Name == "AppearanceTheme");
+            var density=Logical<ListBox>(body).Single(x => x.Name == "AppearanceDensity");
             var film=Logical<CheckBox>(body).Single(x => x.Name == "AppearanceFilm");
             theme.SelectedIndex=2;
             Assert(Theme.Dark && library.Pref("appearanceTheme")=="dark","dark theme applies immediately and is saved");
@@ -445,9 +836,15 @@ namespace FrameShelf {
                 "light theme and gallery density persist from Appearance");
             Assert(((ListBox)((Grid)owner.Content).FindName("Film")).Visibility == Visibility.Collapsed,
                 "filmstrip preference takes effect immediately");
-            Assert(((SolidColorBrush)layout.Background).Color == Color.FromRgb(250,250,252),
+            Assert(((SolidColorBrush)layout.Background).Color == Colors.White,
                 "the settings canvas shares the gallery background");
             await Capture(owner, "settings-light");
+            var captions = Logical<CheckBox>(body).Single(x => x.Name == "AppearanceCaptions");
+            var automation = (IToggleProvider)new CheckBoxAutomationPeer(captions).GetPattern(PatternInterface.Toggle);
+            automation.Toggle();
+            Assert(library.Pref("photosOnly") == "1", "settings switch and gallery use the same caption preference");
+            automation.Toggle();
+            Assert(library.Pref("photosOnly") == "0", "settings can return to normal gallery captions");
             var root = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(backupFolder), new string('长', 85))).FullName;
             library.AddRoot(root);
             nav.SelectedIndex=1;
@@ -737,6 +1134,49 @@ namespace FrameShelf {
             lib.DeleteAlbum(group);
             lib.Recycle(lib.ByPath(path));
             await WaitFor(()=>!gallery.Items.Cast<Photo>().Any(p=>p.FilePath==path||p.Id==pic.Id),"grid reflects completed operations");
+            await CheckBatchProgress(w, lib, root, output);
+        }
+
+        static async Task CheckBatchProgress(MainWindow window, Library library, string root, string output) {
+            var shell = (Grid)window.Content;
+            var overlay = (Grid)shell.FindName("BatchOverlay");
+            var gallery = (ListBox)shell.FindName("Gallery");
+            var stop = (Button)shell.FindName("StopBatch");
+            var bar = (ProgressBar)shell.FindName("BatchProgress");
+            var target = Directory.CreateDirectory(Path.Combine(output, "batch-target")).FullName;
+            var items = new[] { "样本-1.jpg", "样本-2.jpg" }.Select(name => library.ByPath(Path.Combine(root, name))).ToList();
+            var hashes = items.Select(p => Sha256(p.FilePath)).ToList();
+            var canceled = window.RunBatch(items, target);
+            Assert(overlay.IsVisible && !gallery.IsHitTestVisible && stop.IsEnabled && bar.Maximum == 2,
+                "batch overlay blocks underlying input and shows the correct number of files");
+            Press(stop, Key.Escape);
+            await canceled;
+            Assert(!overlay.IsVisible && gallery.IsHitTestVisible && !Directory.EnumerateFiles(target).Any() &&
+                items.All(p => File.Exists(p.FilePath)), "Escape before the first move leaves files untouched and restores the gallery");
+            RoutedPropertyChangedEventHandler<double> stopAfterOne = (s,e) => {
+                if (e.NewValue != 1) return;
+                window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() => {
+                    SavePreview(shell, "batch-progress");
+                    stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                }));
+            };
+            bar.ValueChanged += stopAfterOne;
+            try { await window.RunBatch(items, target); }
+            finally { bar.ValueChanged -= stopAfterOne; }
+            var firstMove = library.ById(items[0].Id);
+            Assert(bar.Value == 1 && Path.GetDirectoryName(firstMove.FilePath) == target &&
+                library.ById(items[1].Id).FilePath == items[1].FilePath && File.Exists(items[1].FilePath),
+                "stopping after one file keeps the completed move and leaves the next file alone");
+            await window.RunBatch(new List<Photo> { firstMove }, root);
+            await window.RunBatch(items, target);
+            var moved = items.Select(p => library.ById(p.Id)).ToList();
+            Assert(bar.Value == 2 && moved.All(p => Path.GetDirectoryName(p.FilePath) == target) &&
+                moved.Select((p,i) => Sha256(p.FilePath).SequenceEqual(hashes[i])).All(match => match),
+                "batch progress reaches completion on a fresh request and moves both files unchanged");
+            await window.RunBatch(moved, root);
+            Assert(items.All(p => library.ById(p.Id).FilePath == p.FilePath) && gallery.IsHitTestVisible,
+                "moving temporary samples back restores their paths and clears batch state");
+            ((TextBlock)shell.FindName("Status")).Text = "";
         }
 
         static async Task CheckWindow(MainWindow w, Library library, string albumPhoto) {
@@ -749,6 +1189,8 @@ namespace FrameShelf {
             await WaitFor(() => Descendant<Thumb>(gallery)?.Source != null, "thumbnail loads");
             await CheckAppearance(w, gallery);
             await CheckGalleryKeys(w, gallery);
+            await CheckWorkspace(w, shell, gallery, library);
+            await CheckCommands(w, shell, gallery);
             await CheckContextMenu(shell, gallery);
             await CheckSelection(shell, gallery, library);
             await CheckTextEditorMenu((TextBox)shell.FindName("SearchBox"));
@@ -757,17 +1199,74 @@ namespace FrameShelf {
             await WaitFor(() => gallery.Items.Count == unfiltered, "gallery clears the return-test filter");
             int total = gallery.Items.Count;
             var search = (TextBox)shell.FindName("SearchBox");
+            var state = (ComboBox)shell.FindName("FilterFiles");
+            state.SelectedIndex = (int)FileAvailability.Duplicates;
+            state.SelectedIndex = (int)FileAvailability.All;
+            await Task.Delay(250);
+            Assert(gallery.Items.Count == total, "cancelled duplicate results cannot overwrite a later filter");
+            int samples = gallery.Items.Cast<Photo>().Count(p => p.Name.StartsWith("样本-") && p.Name.EndsWith(".jpg"));
+            search.Text = "name:样本 ext:jpg";
+            await WaitFor(() => samples > 0 && gallery.Items.Count == samples && gallery.Items.Cast<Photo>().All(p => p.Name.StartsWith("样本-")),
+                "scoped filename search excludes codec fixtures");
+            await Capture(w, "gallery-search");
+            state.SelectedIndex = (int)FileAvailability.Duplicates;
+            await WaitFor(() => gallery.Items.Count > 0 && gallery.Items.Cast<Photo>().All(p => p.DuplicateGroup > 0),
+                "duplicate filter groups matching originals");
+            Assert(gallery.Items.Cast<Photo>().All(p => p.Name.Contains("样本")) &&
+                gallery.Items.Cast<Photo>().GroupBy(p => p.DuplicateGroup).All(g => g.Count() == 9),
+                "duplicate groups respect the current search and keep all nine copies");
+            await Capture(w, "duplicate-groups");
+            await CheckDuplicateReview(w, shell, gallery, library);
+            var firstGroup = gallery.Items.Cast<Photo>().GroupBy(p => p.DuplicateGroup)
+                .Single(group => group.Any(p => p.Name == "样本-1.jpg"))
+                .OrderBy(p => p.Name, FileNameOrder.Logical).Select(p => p.Id).ToArray();
+            var order = (ComboBox)shell.FindName("SortPhotos");
+            order.SelectedIndex = (int)GallerySort.Name;
+            await WaitFor(() => gallery.Items.Cast<Photo>().Take(firstGroup.Length).Select(p => p.Id).SequenceEqual(firstGroup),
+                "name sorting keeps duplicate groups together in logical order");
+            gallery.SelectedIndex = 0;
+            Press(gallery, Key.Enter);
+            var duplicateImage = (Image)shell.FindName("FullImage");
+            await WaitFor(() => duplicateImage.Source != null, "duplicate opens in viewer");
+            Press(gallery, Key.End);
+            var lastCopy = (Photo)gallery.Items[gallery.Items.Count - 1];
+            await WaitFor(() => duplicateImage.Source != null && ((TextBlock)shell.FindName("ImageName")).Text == lastCopy.Name,
+                "duplicate viewer follows grouped order");
+            string temporaryAlbum = library.AddAlbum("触发图库更新");
+            library.DeleteAlbum(temporaryAlbum);
+            Press(gallery, Key.Escape);
+            await WaitFor(() => (gallery.SelectedItem as Photo)?.Id == lastCopy.Id &&
+                gallery.ItemContainerGenerator.ContainerFromItem(gallery.SelectedItem) != null,
+                "after a duplicate rescan the last viewed copy is selected and visible");
+            order.SelectedIndex = (int)GallerySort.Newest;
+            search.Text = "name:sample ext:png";
+            await WaitFor(() => ((TextBlock)shell.FindName("EmptyTitle")).Text == "未找到重复图片",
+                "unique file shows a dedicated empty result");
+            Click((Button)shell.FindName("ResetFilters"));
+            await WaitFor(() => gallery.Items.Count == total && gallery.Items.Cast<Photo>().All(p => p.DuplicateGroup == 0),
+                "clearing duplicates restores the full gallery and its original labels");
+            search.Text = "folder:pictures ext:png name:sample";
+            await WaitFor(() => gallery.Items.Count == 1 && ((Photo)gallery.Items[0]).Name == "sample.png", "scoped search updates the gallery");
+            search.Text = "name:sample ext:jpg";
+            await WaitFor(() => gallery.Items.Count == 0, "nonmatching extension clears results");
             search.Text = "pictures SAMPLE.PNG";
             await WaitFor(() => gallery.Items.Count == 1 && ((Photo)gallery.Items[0]).Name == "sample.png", "gallery search matches folder and file name");
             gallery.SelectedIndex = 0;
             var full = (Image)shell.FindName("FullImage");
             Press(gallery, Key.Enter);
+
             await WaitFor(() => full.Source != null, "search result opens in the viewer");
             Assert(((ListBox)shell.FindName("Film")).Items.Count == 1, "viewer follows the filtered gallery sequence");
             Press(gallery, Key.Escape);
+            // Re-opening an unchanged result should not rebuild the gallery.
+            var filteredSource = gallery.ItemsSource;
+            Press(gallery, Key.Enter);
+            await WaitFor(() => full.Source != null, "reopen the selected search result");
+            Press(gallery, Key.Escape);
+            Assert(ReferenceEquals(filteredSource, gallery.ItemsSource), "returning from an unchanged viewer reuses the filtered grid");
             Click((Button)shell.FindName("ClearSearch"));
             await WaitFor(() => gallery.Items.Count == total, "clearing search restores the view");
-            var density = (ComboBox)shell.FindName("Density");
+            var density = (ListBox)shell.FindName("Density");
             density.SelectedIndex = 0;
             Assert(Tiles.GetTileWidth(gallery) == 140 && library.Pref("galleryDensity") == "0", "compact thumbnail density applies and persists");
             density.SelectedIndex = 2;
@@ -782,15 +1281,35 @@ namespace FrameShelf {
             var sizes = gallery.Items.Cast<Photo>().Select(p => p.Size).ToArray();
             Assert(sizes.SequenceEqual(sizes.OrderByDescending(size => size)) && library.Pref("gallerySort") == "Largest", "gallery applies and saves the chosen sort");
             sort.SelectedIndex = (int)GallerySort.Newest;
-            gallery.SelectedIndex = 1;
+            gallery.SelectedIndex = gallery.Items.IndexOf(gallery.Items.Cast<Photo>().First(p => !p.Favorite && p.Name.StartsWith("样本-")));
             var photo = (Photo)gallery.SelectedItem;
             Press(gallery, Key.Enter);
             await WaitFor(() => full.Source != null, "large image loads");
             Assert(((TextBlock)shell.FindName("ImageName")).Text == photo.Name, "the selected photo opens");
             await Capture(w, "viewer");
+            var information = (Border)shell.FindName("InfoPanel");
+            var infoPath = (TextBlock)shell.FindName("InfoPath");
+            var canvas = (Grid)shell.FindName("CanvasArea");
+            double canvasWidth = canvas.ActualWidth;
+            Press(canvas, Key.I);
+            await WaitFor(() => information.IsVisible && canvas.ActualWidth < canvasWidth && infoPath.Text == photo.FilePath &&
+                ((TextBlock)shell.FindName("InfoDimensions")).Text.Contains("像素"), "information panel shows original dimensions and path");
+            await Capture(w, "viewer-information");
+            Press(canvas, Key.Right);
+            await WaitFor(() => infoPath.Text != photo.FilePath && full.Source != null, "information follows navigation");
+            Press(canvas, Key.Left);
+            await WaitFor(() => infoPath.Text == photo.FilePath && full.Source != null, "returning restores the previous file information");
             await CheckFullscreen(w, shell);
+            Assert(information.IsVisible, "exiting fullscreen restores the information panel");
+            Click((Button)shell.FindName("InfoClose"));
+            await WaitFor(() => !information.IsVisible && canvas.ActualWidth == canvasWidth, "closing information gives space back to the picture");
+            var zoomScale = ((TransformGroup)full.RenderTransform).Children.OfType<ScaleTransform>().Single();
+            Click((Button)shell.FindName("ZoomIn"));
+            await WaitFor(() => Math.Abs(zoomScale.ScaleX - 1.18) < .001, "zoom-in control matches wheel zoom");
+            Click((Button)shell.FindName("ZoomOut"));
+            await WaitFor(() => Math.Abs(zoomScale.ScaleX - 1) < .001, "zoom-out control returns to fit");
             await CheckActualDrag(w, () => (Grid)shell.FindName("CanvasArea"),
-                canvas => new Point(canvas.ActualWidth / 2, canvas.ActualHeight / 2),
+                area => new Point(area.ActualWidth / 2, area.ActualHeight / 2),
                 new[] { photo.FilePath }, "native fitted-image drag");
             var heart = (Button)shell.FindName("Heart");
             Click(heart);
@@ -858,6 +1377,17 @@ namespace FrameShelf {
             Assert(((BitmapSource)image.Source).PixelWidth < width && label.Text.Contains("6000 × 1200"), "first paint limits decoded size but reports original dimensions");
             Wheel(stage, 120);
             await WaitFor(() => (image.Source as BitmapSource)?.PixelWidth == width, "zoom switches to the original pixels");
+            Assert(window.OpenDroppedImage(new DataObject(DataFormats.FileDrop, new[] { path })), "reopen panorama to test a transient lock");
+            await WaitFor(() => (image.Source as BitmapSource)?.PixelWidth < width, "reopened panorama uses a preview");
+            var preview = image.Source;
+            using (File.Open(path, FileMode.Open, FileAccess.Write, FileShare.None)) {
+                Wheel(stage, 120);
+                await WaitFor(() => label.Text.Contains("重试"), "a locked original offers a 1:1 retry");
+                Assert(ReferenceEquals(image.Source, preview), "failed original decode keeps the visible preview");
+            }
+            Click(actual);
+            await WaitFor(() => (image.Source as BitmapSource)?.PixelWidth == width && !label.Text.Contains("重试"),
+                "1:1 retries after the lock is released without reopening the file");
             Click(actual);
             await WaitFor(() => Math.Abs(DrawnDeviceWidth(image, stage) - width) < 4 &&
                 ((string)fit.Content).StartsWith("100%"), "1:1 renders the decoded panorama at its original device pixel scale");
@@ -884,6 +1414,77 @@ namespace FrameShelf {
             await WaitFor(() => Math.Abs(DrawnDeviceWidth(image, stage) - 32) < 1, "1:1 shrinks an upscaled small image back to 32 pixels");
             Press(stage, Key.Escape);
             await WaitFor(() => !full.IsVisible, "small image returns to the gallery");
+        }
+
+        static async Task CheckDuplicateReview(MainWindow window, Grid shell, ListBox gallery, Library library) {
+            var select = (Button)shell.FindName("SelectCopies");
+            var bar = (Border)shell.FindName("DuplicateBar");
+            var policy = (TextBlock)shell.FindName("CopiesPolicy");
+            var summary = (TextBlock)shell.FindName("CopiesSummary");
+            var sort = (ComboBox)shell.FindName("SortPhotos");
+            var groups = gallery.Items.Cast<Photo>().GroupBy(p => p.DuplicateGroup).ToList();
+            int expected = groups.Sum(g => g.Count() - Math.Max(1, g.Count(p => p.Favorite)));
+            Assert(bar.IsVisible && select.IsEnabled && summary.Text.Contains(expected.ToString()),
+                "review bar offers only nonessential copies in the active search");
+            Click(select);
+            await WaitFor(() => gallery.SelectedItems.Count == expected && window.SelectionActive,
+                "suggestions enter selection mode without opening or deleting files");
+            var selected = new HashSet<string>(gallery.SelectedItems.Cast<Photo>().Select(p => p.Id));
+            Assert(groups.All(g => g.Any(p => !selected.Contains(p.Id))) &&
+                gallery.SelectedItems.Cast<Photo>().All(p => !p.Favorite && File.Exists(p.FilePath)),
+                "every group retains a copy and no favorite is auto-selected");
+            await Capture(window, "duplicate-selection");
+            var width = window.Width;
+            try {
+                window.Width = window.MinWidth;
+                window.UpdateLayout();
+                var bounds = select.TransformToAncestor(bar).TransformBounds(new Rect(select.RenderSize));
+                Assert(bounds.Right <= bar.ActualWidth && bounds.Width > 60 && policy.ActualWidth > 160,
+                    "compact duplicate review keeps its action and retention rule visible");
+                await Capture(window, "duplicate-selection-compact");
+            } finally { window.Width = width; window.UpdateLayout(); }
+            foreach (var photo in groups.First().Where(p => !selected.Contains(p.Id))) gallery.SelectedItems.Add(photo);
+            Assert(policy.Text.Contains("全部选中"), "the review warns immediately about a fully selected group");
+            Click(select);
+            await WaitFor(() => gallery.SelectedItems.Count == 0, "review clears the checked copies in one step");
+            Click(select);
+            await WaitFor(() => gallery.SelectedItems.Count == expected, "suggestions can be applied again");
+            sort.SelectedIndex = (int)GallerySort.Oldest;
+            Assert(bar.IsVisible && selected.SetEquals(gallery.SelectedItems.Cast<Photo>().Select(p => p.Id)),
+                "sorting duplicate results keeps the selection without a new async scan");
+            Press(gallery, Key.Escape);
+            Assert(!window.SelectionActive && gallery.SelectedItems.Count == 0, "Escape leaves duplicate selection");
+            var previous = gallery.ItemsSource;
+            Click((Button)shell.FindName("RefreshDuplicates"));
+            await WaitFor(() => bar.IsVisible && gallery.ItemsSource != previous && gallery.Items.Count == groups.Sum(g => g.Count()),
+                "explicit duplicate retry recomputes the result");
+            Click(select);
+            await WaitFor(() => gallery.SelectedItems.Count == expected, "auto-selection also works after a fresh comparison");
+            var changedFavorite = (Photo)gallery.SelectedItems[0];
+            using (var otherWindow = new Library(library.Home)) {
+                otherWindow.Favorite(new[] { changedFavorite.Id }, true);
+                Click((Button)shell.FindName("RefreshDuplicates"));
+                await WaitFor(() => bar.IsVisible && gallery.Items.Cast<Photo>().Any(p => p.Id == changedFavorite.Id && p.Favorite),
+                    "review refresh reflects a favorite from a different connection");
+                Assert(gallery.SelectedItems.Count == 0 && File.Exists(changedFavorite.FilePath),
+                    "new favorite invalidates previously checked duplicate copies");
+                var freshGroups = gallery.Items.Cast<Photo>().GroupBy(p => p.DuplicateGroup);
+                int freshCount = freshGroups.Sum(g => g.Count() - Math.Max(1, g.Count(p => p.Favorite)));
+                Assert(select.IsEnabled == (freshCount > 0), "suggestions button reflects remaining nonessential copies");
+                if (freshCount > 0) {
+                    Click(select);
+                    await WaitFor(() => gallery.SelectedItems.Count == freshCount, "fresh suggestions apply after UI Automation dispatches the button");
+                }
+                Assert(gallery.SelectedItems.Count == freshCount && gallery.SelectedItems.Cast<Photo>().All(p => !p.Favorite),
+                    "fresh suggestions never check a new favorite, even when none remain");
+                otherWindow.Favorite(new[] { changedFavorite.Id }, false);
+            }
+            var filter = (ComboBox)shell.FindName("FilterFiles");
+            filter.SelectedIndex = (int)FileAvailability.All;
+            Assert(!bar.IsVisible && !window.SelectionActive && gallery.SelectedItems.Count == 0,
+                "leaving duplicates clears the bulk selection along with its warnings");
+            filter.SelectedIndex = (int)FileAvailability.Duplicates;
+            await WaitFor(() => bar.IsVisible && gallery.Items.Count == groups.Sum(g => g.Count()), "re-entering duplicates uses the same query");
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -1028,7 +1629,9 @@ namespace FrameShelf {
             if (gallery.SelectionMode == SelectionMode.Multiple) Press(gallery, Key.Escape);
             Assert(gallery.SelectionMode == SelectionMode.Single && !favorite.IsVisible && !move.IsVisible && !delete.IsVisible,
                 "leaving selection mode restores single-item browsing");
-            library.Favorite(photos.Select(p => p.Id).ToArray(), false);
+            Click((Button)shell.FindName("UndoFavorite"));
+            await WaitFor(() => photos.All(p => !library.ById(p.Id).Favorite) && !((Border)shell.FindName("FavoriteNotice")).IsVisible,
+                "the batch action can be undone even after leaving selection mode");
         }
 
         static async Task CheckContextMenu(Grid shell, ListBox gallery) {
@@ -1134,6 +1737,7 @@ namespace FrameShelf {
             Press(stage, Key.F11);
             await WaitFor(() => window.WindowState == WindowState.Maximized && window.WindowStyle == WindowStyle.None && !film.IsVisible,
                 "F11 enters borderless viewing and hides the filmstrip");
+            Assert(!((Border)shell.FindName("InfoPanel")).IsVisible, "fullscreen hides image details");
             await Capture(window, "viewer-fullscreen");
             Press(stage, Key.Escape);
             await WaitFor(() => window.WindowState == previousState && window.WindowStyle == previousStyle
@@ -1145,6 +1749,92 @@ namespace FrameShelf {
             Click(fullscreen);
             await WaitFor(() => window.WindowStyle == previousStyle && film.Visibility == previousFilm,
                 "fullscreen button also returns to the previous viewer layout");
+        }
+
+        static async Task CheckCommands(MainWindow window, Grid shell, ListBox gallery) {
+            var commands = (Grid)shell.FindName("CommandPanel");
+            var list = (ListBox)shell.FindName("CommandList");
+            var text = (TextBox)shell.FindName("CommandQuery");
+            var trigger = (Button)shell.FindName("QuickActions");
+            var original = gallery.ItemsSource;
+            Click(trigger);
+            await WaitFor(() => commands.IsVisible && list.Items.Count >= 10, "quick actions list library tools and albums");
+            Assert(!gallery.IsHitTestVisible && gallery.IsEnabled && !ApplicationCommands.Open.CanExecute(null, text), "command overlay blocks input to the underlying library");
+            await Capture(window, "commands");
+            Press(text, Key.Down);
+            Assert(list.SelectedIndex == 1, "down changes the command selection");
+            text.Text = "no matching command";
+            Assert(list.Items.Count == 0 && ((TextBlock)shell.FindName("CommandEmpty")).IsVisible, "commands explain empty search results");
+            Press(text, Key.Escape);
+            Assert(!commands.IsVisible && gallery.IsHitTestVisible && gallery.ItemsSource == original, "Escape closes commands without changing the grid");
+            Click(trigger);
+            await WaitFor(() => commands.IsVisible && text.Text == "", "opening quick actions starts a new search");
+            text.Text = "绘画参考";
+            Assert(list.Items.Count == 1, "search finds a named album");
+            Press(text, Key.Enter);
+            await WaitFor(() => !commands.IsVisible && ((TextBlock)shell.FindName("TitleText")).Text == "绘画参考" &&
+                gallery.Items.Count == 1, "Enter jumps to a matching album");
+            Click((Button)shell.FindName("RecentButton"));
+            await WaitFor(() => gallery.Items.Count > 50, "recent page returns after a palette jump");
+        }
+
+        static async Task CheckWorkspace(MainWindow window, Grid shell, ListBox gallery, Library library) {
+            var sidebar = (Border)shell.FindName("Sidebar");
+            var bar = (Grid)shell.FindName("TopBar");
+            var icon = (Image)shell.FindName("BrandIcon");
+            var panel = Descendant<Tiles>(gallery);
+            var photosOnly = (CheckBox)shell.FindName("PhotosOnly");
+            var captionsHeight = panel.ExtentHeight;
+            Assert((icon.Source as BitmapSource)?.PixelWidth == 64, "sidebar uses the embedded high-DPI app icon");
+            photosOnly.IsChecked = true;
+            window.UpdateLayout();
+            await WaitFor(() => panel.ExtentHeight < captionsHeight && library.Pref("photosOnly") == "1",
+                "photos-only view reclaims caption height");
+            double width = bar.ActualWidth;
+            Click((Button)shell.FindName("HidePanel"));
+            await WaitFor(() => !sidebar.IsVisible && bar.ActualWidth > width && library.Pref("showSidebar") == "0",
+                "collapsing the sidebar expands the workspace and persists");
+            await Capture(window, "gallery-photos-only");
+            Click((Button)shell.FindName("ShowPanel"));
+            await WaitFor(() => sidebar.IsVisible && library.Pref("showSidebar") == "1", "sidebar can be restored");
+            photosOnly.IsChecked = false;
+            await WaitFor(() => library.Pref("photosOnly") == "0" && panel.ExtentHeight == captionsHeight,
+                "returning to caption mode restores the original row height");
+            var favorite = gallery.Items.Cast<Photo>().First(p => p.Favorite);
+            var container = gallery.ItemContainerGenerator.ContainerFromItem(favorite) as ListBoxItem;
+            if (container == null) {
+                panel.RevealIndex(gallery.Items.IndexOf(favorite));
+                window.UpdateLayout();
+                container = (ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(favorite);
+            }
+            var heart = Descendant<Button>(container);
+            Assert(heart != null && heart.Name == "QuickHeart" && heart.IsVisible, "favorited photo exposes quick toggle");
+            var undo = (Button)shell.FindName("UndoFavorite");
+            panel.SetVerticalOffset(panel.VerticalOffset + 22);
+            window.UpdateLayout();
+            var offset = panel.VerticalOffset;
+            Click(heart);
+            await WaitFor(() => undo.IsVisible && !library.ById(favorite.Id).Favorite, "unfavoriting offers undo in the gallery");
+            await Capture(window, "gallery-undo");
+            Assert(panel.VerticalOffset == offset, "toggling a heart preserves a partially scrolled row");
+            Click(undo);
+            await WaitFor(() => !undo.IsVisible && library.ById(favorite.Id).Favorite &&
+                library.Albums().All(a => library.List(a[0]).Any(p => p.Id == favorite.Id)),
+                "undo in the gallery restores both album assignments");
+            window.UpdateLayout();
+            var plain = gallery.Items.Cast<Photo>().First(p => !p.Favorite && !p.Missing &&
+                gallery.ItemContainerGenerator.ContainerFromItem(p) != null);
+            var target = (ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(plain);
+            Click(Descendant<Button>(target));
+            await WaitFor(() => library.ById(plain.Id).Favorite, "tile heart adds favorite without opening the viewer");
+            await WaitFor(() => gallery.Items.Cast<Photo>().Any(p => p.Id == plain.Id && p.Favorite), "gallery updates the favorite marker");
+            window.UpdateLayout();
+            var saved = gallery.Items.Cast<Photo>().Single(p => p.Id == plain.Id);
+            var savedItem = (ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(saved);
+            Click(Descendant<Button>(savedItem));
+            await WaitFor(() => !library.ById(plain.Id).Favorite, "tile heart removes the favorite");
+            Press(gallery, Key.Home);
+            await WaitFor(() => panel.FirstIndex == 0, "home reveals first tile after gallery actions");
         }
 
         static async Task CheckGalleryKeys(MainWindow window, ListBox gallery) {
@@ -1179,7 +1869,7 @@ namespace FrameShelf {
             double width = w.Width, height = w.Height;
             try {
                 Theme.Apply(false, false);
-                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(250, 250, 252), "light appearance uses the updated gallery background");
+                Assert(((SolidColorBrush)shell.Background).Color == Colors.White, "light appearance uses the updated gallery background");
                 var searchHint = (TextBlock)shell.FindName("SearchHint");
                 var searchShortcut = (Border)shell.FindName("SearchShortcut");
                 var searchBox = (TextBox)shell.FindName("SearchBox");
@@ -1187,7 +1877,7 @@ namespace FrameShelf {
                     "wide search explains what it matches and shows its shortcut");
                 await Capture(w, "gallery-light");
                 Theme.Apply(true, false);
-                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(17, 18, 22), "dark appearance applies to the existing gallery");
+                Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(28, 28, 28), "dark appearance applies to the existing gallery");
                 await Capture(w, "gallery-dark");
 
                 Theme.Apply(false, true);
@@ -1201,7 +1891,7 @@ namespace FrameShelf {
                     ((SolidColorBrush)Theme.Brush("FavoriteBadgeInk")).Color == SystemColors.HighlightTextColor,
                     "favorite marker keeps the system contrast color pair");
                 Theme.Apply(true, false);
-                Assert(!Theme.HighContrast && ((SolidColorBrush)shell.Background).Color == Color.FromRgb(17,18,22),
+                Assert(!Theme.HighContrast && ((SolidColorBrush)shell.Background).Color == Color.FromRgb(28,28,28),
                     "leaving system contrast restores the chosen app theme");
 
                 w.Width = w.MinWidth; w.Height = w.MinHeight;
@@ -1223,7 +1913,9 @@ namespace FrameShelf {
                     searchHint.FlowDirection, new Typeface(searchHint.FontFamily, searchHint.FontStyle, searchHint.FontWeight, searchHint.FontStretch),
                     searchHint.FontSize, searchHint.Foreground, VisualTreeHelper.GetDpi(searchHint).PixelsPerDip).Width;
                 Assert(searchHint.ActualWidth + 1 >= hintWidth, "the compact search hint fits its actual text");
-                Assert((string)searchBox.ToolTip == "搜索文件名或路径 (Ctrl+F)", "the compact toolbar still exposes scope and shortcut");
+                var tip = (string)searchBox.ToolTip;
+                Assert(tip.StartsWith("搜索文件名或路径 (Ctrl+F)", StringComparison.Ordinal) &&
+                    tip.Contains("folder:旅行 name:\"Tokyo Night\" ext:jpg"), "compact search explains scope, shortcut and query syntax");
                 Assert(gallery.ActualHeight > 250, "compact layout preserves room for photos");
                 await Capture(w, "gallery-compact");
             } finally {
@@ -1243,6 +1935,13 @@ namespace FrameShelf {
             if (string.IsNullOrEmpty(folder)) return;
             target.UpdateLayout();
             await Task.Delay(280);
+            SavePreview(target, name);
+        }
+
+        static void SavePreview(FrameworkElement target, string name) {
+            string folder = Environment.GetEnvironmentVariable("FRAMESHELF_PREVIEW_DIR");
+            if (string.IsNullOrEmpty(folder)) return;
+            target.UpdateLayout();
             var bitmap = new RenderTargetBitmap((int)Math.Ceiling(target.ActualWidth), (int)Math.Ceiling(target.ActualHeight),
                 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(target);

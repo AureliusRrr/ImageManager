@@ -1,0 +1,7 @@
+# FrameShelf Studio icon
+
+The new icon uses the transparent PNG from the built-in image generation tool. Run `./src/branding/pack-icon.ps1` on Windows to rebuild the eight-size ICO. The earlier vector artwork and its render script remain available separately.
+
+## Generation prompt
+
+Use case: logo-brand. Generate one original professional Windows desktop application icon for FrameShelf, a minimalist photo library. Square canvas with transparent background. Icon fills 94% with very small transparent margin. One chunky nearly-black charcoal graphite rounded square app tile, subtle satin gradient from slightly lighter top left to rich ink black bottom right, clean fine mid-grey rim on outer edge for visibility on dark taskbar. Centered within it, a bold, immediately legible symbol of two overlapping landscape photograph prints. White front photo frame, upright, containing two broad flowing layered mountain silhouettes in beautiful vivid cornflower blue and deep ultramarine, with one circular white sun against sky blue. Behind that a second cool white print peeking up from the upper right tilted 10 degrees. Front view, compact geometric silhouette with thick bold shapes and exquisite optical spacing so readable even at 24 pixels. Calm premium, crisp modern vector-like simplicity. No text, letters, logo of any other brand, watermarks, tiny details, background shapes or external shadows. A single standalone icon only, no mockup.

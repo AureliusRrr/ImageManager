@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   smoke:
@@ -34,6 +35,9 @@ jobs:
         run: |
           $smoke = .\build.ps1 -SmokeTest
           $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
+          $realRoot = New-Item -Path (Join-Path $fixtures 'duplicate-real-root') -ItemType Directory -Force
+          $null = New-Item -Path (Join-Path $fixtures 'duplicate-root-junction') -ItemType Junction -Target $realRoot.FullName
+          $env:FRAMESHELF_TEST_JUNCTION = '1'
           $env:FRAMESHELF_PREVIEW_DIR = Join-Path $PWD 'out\previews'
           & $smoke $fixtures (Join-Path $PWD 'prototype\art')
           exit $LASTEXITCODE
@@ -80,9 +84,13 @@ jobs:
           if (!(Test-Path -LiteralPath $iscc)) { throw 'The Inno compiler was not installed.' }
           "INNO_ISCC=$iscc" >> $env:GITHUB_ENV
       - name: Build Inno Setup and migration test packages
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $legacy = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy'
           $release = Join-Path $env:RUNNER_TEMP 'frameshelf-release'
+          # Catch installer compile failures before rebuilding the three migration fixtures.
+          .\packaging\build-inno.ps1 -ReleaseVersion 1.2.0 -ReleaseDirectory $release
           $upgrade = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade'
           $oldSource = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy-source'
           $oldZip = "$oldSource.zip"
@@ -90,30 +98,27 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath $oldZip -DestinationPath $oldSource
           & (Join-Path $oldSource 'packaging\build-msi.ps1') -ReleaseVersion 1.1.8 -ReleaseDirectory $legacy
-          $prior = Join-Path $env:RUNNER_TEMP 'frameshelf-prior-inno-source'
-          git archive -o "$prior.zip" 3bcf3780e9b9a8b587d6dd7cce0e9ffe25ff0128
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Expand-Archive -LiteralPath "$prior.zip" -DestinationPath $prior
-          & (Join-Path $prior 'packaging\build-inno.ps1') -ReleaseVersion 1.1.15 -ReleaseDirectory $upgrade
+          .\tests\Get-UpgradeInstaller.ps1 -ArtifactId 16612730799 -ArchiveSha256 'd7b057b116c4e65a9f7394e2e89f897f210b3a3ab8cba6c2c3a26c6490f17917' -SourceCommit '83e7070a8adea60c673d111b5bc1f2bc89a98a48' -Destination $upgrade
+          .\tests\Get-UpgradeInstaller.ps1 -ArtifactId 16514090678 -ArchiveSha256 '11e51caeacc0573456e1b6125f416252f31e0428a3d86a06a14a1044926e5d4f' -SourceCommit 'b5534b72b25ce7ebd1929c142e144592ab9331b0' -Destination (Join-Path $env:RUNNER_TEMP 'frameshelf-delivered')
           $first = Join-Path $env:RUNNER_TEMP 'frameshelf-first-inno-source'
           git archive -o "$first.zip" 9047e74e4e939d35e55c4734c2f0151bfae06156
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath "$first.zip" -DestinationPath $first
           & (Join-Path $first 'packaging\build-inno.ps1') -ReleaseVersion 1.1.9 -ReleaseDirectory (Join-Path $env:RUNNER_TEMP 'frameshelf-first-inno')
-          .\packaging\build-inno.ps1 -ReleaseVersion 1.1.16 -ReleaseDirectory $release
       - name: Verify the welcome wizard, custom path, upgrades, and uninstall
         run: |
-          $setup = Join-Path $env:RUNNER_TEMP 'frameshelf-release\FrameShelf-1.1.16-x64-Setup.exe'
-          $previous = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.15-x64-Setup.exe'
+          $setup = Join-Path $env:RUNNER_TEMP 'frameshelf-release\FrameShelf-1.2.0-x64-Setup.exe'
+          $previous = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.16-x64-Setup.exe'
+          $delivered = Join-Path $env:RUNNER_TEMP 'frameshelf-delivered\FrameShelf-1.1.16-x64-Setup.exe'
           $legacy = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy\FrameShelf-1.1.8-x64.msi'
           $first = Join-Path $env:RUNNER_TEMP 'frameshelf-first-inno\FrameShelf-1.1.9-x64-Setup.exe'
-          .\tests\InnoInstaller.ps1 -Setup $setup -PreviousInno $previous -LegacyMsi $legacy -FirstInno $first
+          .\tests\InnoInstaller.ps1 -Setup $setup -PreviousInno $previous -DeliveredInno $delivered -LegacyMsi $legacy -FirstInno $first
       - name: Upload tested x64 installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FrameShelf-Installer-x64
           path: |
-            ${{ runner.temp }}/frameshelf-release/FrameShelf-1.1.16-x64-Setup.exe
+            ${{ runner.temp }}/frameshelf-release/FrameShelf-1.2.0-x64-Setup.exe
             ${{ runner.temp }}/frameshelf-release/frameshelf-version.txt
           if-no-files-found: error
       - name: Upload installer failure logs
