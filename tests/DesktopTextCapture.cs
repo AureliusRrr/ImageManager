@@ -38,6 +38,7 @@ namespace FrameShelf {
             window.Height = Math.Min(window.Height, area.Height - 24);
             window.Left = area.Left + 12;
             window.Top = area.Top + 12;
+            window.ShowActivated = true;
         }
 
         internal static void Save(FrameworkElement target, string name, params FrameworkElement[] controls) {
@@ -62,11 +63,17 @@ namespace FrameShelf {
             // Verify a main-window client area isn't covered by a different app. Popup shadows may be click-through.
             var window = target as Window ?? Window.GetWindow(target);
             if (window != null && new WindowInteropHelper(window).Handle == hwnd) {
-                foreach (var p in new[] { new Point(12, 12), new Point(root.ActualWidth - 12, 12),
-                    new Point(root.ActualWidth / 2, root.ActualHeight / 2), new Point(12, root.ActualHeight - 12),
-                    new Point(root.ActualWidth - 12, root.ActualHeight - 12) })
-                    if (GetAncestor(WindowFromPoint(new PointAt(root.PointToScreen(p))), 2) != hwnd)
-                        throw new InvalidOperationException("FrameShelf client area is partly obscured: " + name);
+                // Custom chrome and rounded outer corners can resolve to a different HWND.
+                // Sample inside the WPF client area rather than in resize/caption hit zones.
+                foreach (var p in new[] { new Point(root.ActualWidth * 0.25, root.ActualHeight * 0.25),
+                    new Point(root.ActualWidth * 0.5, root.ActualHeight * 0.5),
+                    new Point(root.ActualWidth * 0.75, root.ActualHeight * 0.75) }) {
+                    var pt = new PointAt(root.PointToScreen(p));
+                    var hit = WindowFromPoint(pt);
+                    if (hit != hwnd && GetAncestor(hit, 2) != hwnd)
+                        throw new InvalidOperationException("FrameShelf client area is obscured: " + name +
+                            " at " + pt.X + "," + pt.Y + "; expected " + hwnd + ", found " + hit);
+                }
             }
 
             if (DwmFlush() != 0) throw new InvalidOperationException("Could not sync the Windows compositor");
