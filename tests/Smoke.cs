@@ -127,6 +127,7 @@ namespace FrameShelf {
 
                 string backupFolder = Path.Combine(output,"automatic");
                 var w = new MainWindow(library, null, backupFolder) { ShowInTaskbar = false, ShowActivated = false };
+                DesktopTextCapture.Prepare(w);
                 w.Loaded += async (sender, e) => {
                     try {
                         await CheckSync(w,library,fixtures,output);
@@ -162,6 +163,7 @@ namespace FrameShelf {
                                 using(var settingsLibrary=new Library(Path.Combine(output,"settings-library"))) {
                                     string pickedImage = neighbor;
                                     var settingsWindow=new MainWindow(settingsLibrary,null,backupFolder, () => pickedImage) {ShowInTaskbar=false,ShowActivated=false};
+                                    DesktopTextCapture.Prepare(settingsWindow);
                                     settingsWindow.Show();
                                     try {
                                         var settingsShell = (Grid)settingsWindow.Content;
@@ -861,7 +863,7 @@ namespace FrameShelf {
             Theme.Apply(true, false);
             Assert(Equals(surface.Background, Theme.Brush("Base")) && Equals(paths.Background, Brushes.Transparent) &&
                 Equals(row.Foreground, Theme.Brush("Ink")), "scan directory panel and selected path follow the dark palette without a white surface");
-            await Capture(owner, "settings-sources-dark");
+            await Capture(owner, "settings-sources-dark", nav, pathText);
             Theme.Apply(false, true);
             Assert(((SolidColorBrush)surface.Background).Color == SystemColors.WindowColor &&
                 ((SolidColorBrush)row.Foreground).Color == SystemColors.WindowTextColor, "scan directory controls follow Windows high contrast");
@@ -1208,7 +1210,7 @@ namespace FrameShelf {
             search.Text = "name:样本 ext:jpg";
             await WaitFor(() => samples > 0 && gallery.Items.Count == samples && gallery.Items.Cast<Photo>().All(p => p.Name.StartsWith("样本-")),
                 "scoped filename search excludes codec fixtures");
-            await Capture(w, "gallery-search");
+            await Capture(w, "gallery-search", search);
             state.SelectedIndex = (int)FileAvailability.Duplicates;
             await WaitFor(() => gallery.Items.Count > 0 && gallery.Items.Cast<Photo>().All(p => p.DuplicateGroup > 0),
                 "duplicate filter groups matching originals");
@@ -1875,10 +1877,11 @@ namespace FrameShelf {
                 var searchBox = (TextBox)shell.FindName("SearchBox");
                 Assert(searchHint.Text == "搜索文件名或路径" && searchShortcut.IsVisible,
                     "wide search explains what it matches and shows its shortcut");
-                await Capture(w, "gallery-light");
+                var recent = Descendant<TextBlock>((Button)shell.FindName("RecentButton"));
+                await Capture(w, "gallery-light", (TextBlock)shell.FindName("TitleText"), recent, searchHint);
                 Theme.Apply(true, false);
                 Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(28, 28, 28), "dark appearance applies to the existing gallery");
-                await Capture(w, "gallery-dark");
+                await Capture(w, "gallery-dark", (TextBlock)shell.FindName("TitleText"), recent, searchHint);
 
                 Theme.Apply(false, true);
                 Assert(Theme.HighContrast && ((SolidColorBrush)shell.Background).Color == SystemColors.WindowColor,
@@ -1917,7 +1920,7 @@ namespace FrameShelf {
                 Assert(tip.StartsWith("搜索文件名或路径 (Ctrl+F)", StringComparison.Ordinal) &&
                     tip.Contains("folder:旅行 name:\"Tokyo Night\" ext:jpg"), "compact search explains scope, shortcut and query syntax");
                 Assert(gallery.ActualHeight > 250, "compact layout preserves room for photos");
-                await Capture(w, "gallery-compact");
+                await Capture(w, "gallery-compact", heading, recent, searchHint);
             } finally {
                 w.Width = width; w.Height = height;
                 Theme.Apply();
@@ -1925,16 +1928,19 @@ namespace FrameShelf {
             }
         }
 
-        static Task Capture(Window window, string name) {
+        static Task Capture(Window window, string name, params FrameworkElement[] controls) {
             window.UpdateLayout();
-            return CaptureSurface((FrameworkElement)window.Content, name);
+            return CaptureSurface((FrameworkElement)window.Content, name, controls);
         }
 
-        static async Task CaptureSurface(FrameworkElement target, string name) {
+        static async Task CaptureSurface(FrameworkElement target, string name, params FrameworkElement[] controls) {
             string folder = Environment.GetEnvironmentVariable("FRAMESHELF_PREVIEW_DIR");
-            if (string.IsNullOrEmpty(folder)) return;
+            bool desktop = DesktopTextCapture.Enabled &&
+                (controls.Length > 0 || new[] { "menu-light", "menu-dark", "submenu-dark", "text-menu-dark" }.Contains(name));
+            if (!desktop && string.IsNullOrEmpty(folder)) return;
             target.UpdateLayout();
             await Task.Delay(280);
+            if (desktop) DesktopTextCapture.Save(target, name, controls.Where(x => x != null).ToArray());
             SavePreview(target, name);
         }
 

@@ -39,6 +39,9 @@ jobs:
           $null = New-Item -Path (Join-Path $fixtures 'duplicate-root-junction') -ItemType Junction -Target $realRoot.FullName
           $env:FRAMESHELF_TEST_JUNCTION = '1'
           $env:FRAMESHELF_PREVIEW_DIR = Join-Path $PWD 'out\previews'
+          if ($env:GITHUB_REF_NAME -eq 'codex/frameshelf-desktop-text') {
+            $env:FRAMESHELF_DESKTOP_TEXT_DIR = Join-Path $PWD 'out\desktop-text'
+          }
           & $smoke $fixtures (Join-Path $PWD 'prototype\art')
           exit $LASTEXITCODE
       - name: Measure repeat scanning of unchanged pictures
@@ -62,6 +65,14 @@ jobs:
         with:
           name: FrameShelf-UI-previews
           path: out/previews/*.jpg
+          if-no-files-found: error
+
+      - name: Upload native desktop text diagnostics
+        if: always() && github.ref_name == 'codex/frameshelf-desktop-text'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FrameShelf-Desktop-Text
+          path: out/desktop-text/
           if-no-files-found: error
 
   installer:

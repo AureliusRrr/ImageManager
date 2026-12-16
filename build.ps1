@@ -34,6 +34,8 @@ if ($SmokeTest) {
     $target = Join-Path $testOut 'FrameShelf.exe'
     $startup = @('/target:exe', '/main:FrameShelf.Smoke')
     $sources += Join-Path $root 'tests\Smoke.cs'
+    $sources += Join-Path $root 'tests\DesktopTextCapture.cs'
+    $references += '/reference:' + (Join-Path $framework 'System.Drawing.dll')
     $references += @('UIAutomationProvider.dll', 'UIAutomationTypes.dll') | ForEach-Object { '/reference:' + (Join-Path $framework ('WPF\' + $_)) }
 }
 $versionFile = Join-Path (Split-Path $target) 'Version.g.cs'
