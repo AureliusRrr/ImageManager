@@ -20,6 +20,10 @@ namespace FrameShelf {
         static extern uint GetDpiForWindow(IntPtr hwnd);
         [DllImport("user32.dll")]
         static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+        [DllImport("user32.dll")]
+        static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
+        [DllImport("user32.dll")]
+        static extern bool ClientToScreen(IntPtr hwnd, ref PointAt point);
         [DllImport("dwmapi.dll")]
         static extern int DwmFlush();
         [DllImport("user32.dll")]
@@ -54,8 +58,19 @@ namespace FrameShelf {
             if (root == null) throw new InvalidOperationException("Desktop capture requires a WPF root");
             Point a = root.PointToScreen(new Point(0, 0));
             Point b = root.PointToScreen(new Point(root.ActualWidth, root.ActualHeight));
-            var bounds = System.Drawing.Rectangle.FromLTRB((int)Math.Round(a.X), (int)Math.Round(a.Y),
+            var rootBounds = System.Drawing.Rectangle.FromLTRB((int)Math.Round(a.X), (int)Math.Round(a.Y),
                 (int)Math.Round(b.X), (int)Math.Round(b.Y));
+            // WPF's root can extend beyond the painted HWND client area with custom chrome.
+            // Map both corners in the same per-monitor-aware coordinate space as PointToScreen.
+            NativeRect client;
+            if (!GetClientRect(hwnd, out client))
+                throw new InvalidOperationException("Could not read the HWND client bounds: " + name);
+            var topLeft = new PointAt(new Point(client.Left, client.Top));
+            var bottomRight = new PointAt(new Point(client.Right, client.Bottom));
+            if (!ClientToScreen(hwnd, ref topLeft) || !ClientToScreen(hwnd, ref bottomRight))
+                throw new InvalidOperationException("Could not map the HWND client bounds: " + name);
+            var clientBounds = System.Drawing.Rectangle.FromLTRB(topLeft.X, topLeft.Y, bottomRight.X, bottomRight.Y);
+            var bounds = System.Drawing.Rectangle.Intersect(rootBounds, clientBounds);
             var monitor = System.Windows.Forms.Screen.FromHandle(hwnd).Bounds;
             if (bounds.Width <= 0 || bounds.Height <= 0 || !monitor.Contains(bounds))
                 throw new InvalidOperationException("Desktop capture must fit one monitor: " + name + " " + bounds + " in " + monitor);
@@ -65,10 +80,9 @@ namespace FrameShelf {
             if (window != null && new WindowInteropHelper(window).Handle == hwnd) {
                 // Custom chrome and rounded outer corners can resolve to a different HWND.
                 // Sample inside the WPF client area rather than in resize/caption hit zones.
-                foreach (var p in new[] { new Point(root.ActualWidth * 0.25, root.ActualHeight * 0.25),
-                    new Point(root.ActualWidth * 0.5, root.ActualHeight * 0.5),
-                    new Point(root.ActualWidth * 0.75, root.ActualHeight * 0.75) }) {
-                    var pt = new PointAt(root.PointToScreen(p));
+                foreach (var quadrant in new[] { 1, 2, 3 }) {
+                    var pt = new PointAt(new Point(bounds.Left + (bounds.Width - 1) * quadrant / 4.0,
+                        bounds.Top + (bounds.Height - 1) * quadrant / 4.0));
                     var hit = WindowFromPoint(pt);
                     if (hit != hwnd && GetAncestor(hit, 2) != hwnd)
                         throw new InvalidOperationException("FrameShelf client area is obscured: " + name +
@@ -105,6 +119,8 @@ namespace FrameShelf {
                 "HWND: " + hwnd, "Native DPI: " + dpi,
                 "Visual DPI: " + visualDpi.PixelsPerInchX + " x " + visualDpi.PixelsPerInchY,
                 "Native HWND bounds: " + nativeBounds.Left + "," + nativeBounds.Top + " to " + nativeBounds.Right + "," + nativeBounds.Bottom,
+                "WPF root screen pixels: " + rootBounds,
+                "Native client screen pixels: " + clientBounds,
                 "Captured screen pixels: " + bounds,
                 "UI culture: " + CultureInfo.CurrentUICulture.Name,
                 "Microsoft YaHei UI installed: " + Fonts.SystemFontFamilies.Any(f => f.Source.Equals("Microsoft YaHei UI", StringComparison.OrdinalIgnoreCase)
