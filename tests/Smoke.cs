@@ -1877,11 +1877,24 @@ namespace FrameShelf {
                 var searchBox = (TextBox)shell.FindName("SearchBox");
                 Assert(searchHint.Text == "搜索文件名或路径" && searchShortcut.IsVisible,
                     "wide search explains what it matches and shows its shortcut");
-                var recent = Descendant<TextBlock>((Button)shell.FindName("RecentButton"));
+                var recent = Descendant<TextBlock>((Button)shell.FindName("RecentButton"), t => t.Text == "最近添加");
+                Assert(recent != null, "capture the recent label, not the sidebar count");
                 await Capture(w, "gallery-light", (TextBlock)shell.FindName("TitleText"), recent, searchHint);
                 Theme.Apply(true, false);
                 Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(28, 28, 28), "dark appearance applies to the existing gallery");
                 await Capture(w, "gallery-dark", (TextBlock)shell.FindName("TitleText"), recent, searchHint);
+                if (DesktopTextCapture.Enabled) {
+                    var headingForCapture = (TextBlock)shell.FindName("TitleText");
+                    var labels = new FrameworkElement[] { headingForCapture, recent, searchHint };
+                    // Change only the three measured text elements; do not switch UI culture,
+                    // font, theme, active window, or text-formatting mode between variants.
+                    await CaptureVariant(w, "gallery-dark-zh-cn", labels, FrameworkElement.LanguageProperty,
+                        System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN"));
+                    // The headline is already grayscale. Change only the two smaller labels.
+                    await CaptureVariant(w, "gallery-dark-gray-small", new FrameworkElement[] { recent, searchHint },
+                        TextOptions.TextRenderingModeProperty, TextRenderingMode.Grayscale, labels);
+                    await Capture(w, "gallery-dark-restored", labels);
+                }
 
                 Theme.Apply(false, true);
                 Assert(Theme.HighContrast && ((SolidColorBrush)shell.Background).Color == SystemColors.WindowColor,
@@ -1928,6 +1941,30 @@ namespace FrameShelf {
             }
         }
 
+        static async Task CaptureVariant(Window window, string name, FrameworkElement[] changed,
+            DependencyProperty property, object candidate, FrameworkElement[] measured = null) {
+            var originals = changed.Select(x => x.ReadLocalValue(property)).ToArray();
+            var effective = changed.Select(x => x.GetValue(property)).ToArray();
+            var focused = Keyboard.FocusedElement;
+            var source = new System.Windows.Interop.WindowInteropHelper(window).Handle;
+            try {
+                for (int i = 0; i < changed.Length; i++) changed[i].SetValue(property, candidate);
+                window.UpdateLayout();
+                Assert(changed.All(x => Equals(x.GetValue(property), candidate)), name + " applies the requested variant");
+                await Capture(window, name, measured ?? changed);
+                Assert(ReferenceEquals(Keyboard.FocusedElement, focused) &&
+                    new System.Windows.Interop.WindowInteropHelper(window).Handle == source,
+                    name + " keeps the same focus and native window");
+            } finally {
+                for (int i = 0; i < changed.Length; i++) {
+                    if (originals[i] == DependencyProperty.UnsetValue) changed[i].ClearValue(property);
+                    else changed[i].SetValue(property, originals[i]);
+                }
+                window.UpdateLayout();
+            }
+            Assert(changed.Select(x => x.GetValue(property)).SequenceEqual(effective), name + " restores the baseline");
+        }
+
         static Task Capture(Window window, string name, params FrameworkElement[] controls) {
             window.UpdateLayout();
             return CaptureSurface((FrameworkElement)window.Content, name, controls);
@@ -1968,10 +2005,11 @@ namespace FrameShelf {
             var args = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta) { RoutedEvent = Mouse.PreviewMouseWheelEvent };
             target.RaiseEvent(args);
         }
-        static T Descendant<T>(DependencyObject parent) where T : DependencyObject {
+        static T Descendant<T>(DependencyObject parent, Func<T, bool> match = null) where T : DependencyObject {
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++) {
                 var child = VisualTreeHelper.GetChild(parent, i);
-                var found = child as T ?? Descendant<T>(child);
+                var candidate = child as T;
+                var found = candidate != null && (match == null || match(candidate)) ? candidate : Descendant<T>(child, match);
                 if (found != null) return found;
             }
             return null;
