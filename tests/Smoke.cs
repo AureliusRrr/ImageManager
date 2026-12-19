@@ -864,6 +864,12 @@ namespace FrameShelf {
             Assert(Equals(surface.Background, Theme.Brush("Base")) && Equals(paths.Background, Brushes.Transparent) &&
                 Equals(row.Foreground, Theme.Brush("Ink")), "scan directory panel and selected path follow the dark palette without a white surface");
             await Capture(owner, "settings-sources-dark", nav, pathText);
+            if (DesktopTextCapture.Enabled && pathText != null) {
+                var measured = new FrameworkElement[] { nav, pathText };
+                await CaptureVariant(owner, "settings-sources-dark-gray", new FrameworkElement[] { pathText },
+                    TextOptions.TextRenderingModeProperty, TextRenderingMode.Grayscale, measured);
+                await Capture(owner, "settings-sources-dark-restored", measured);
+            }
             Theme.Apply(false, true);
             Assert(((SolidColorBrush)surface.Background).Color == SystemColors.WindowColor &&
                 ((SolidColorBrush)row.Foreground).Color == SystemColors.WindowTextColor, "scan directory controls follow Windows high contrast");
@@ -1880,6 +1886,12 @@ namespace FrameShelf {
                 var recent = Descendant<TextBlock>((Button)shell.FindName("RecentButton"), t => t.Text == "最近添加");
                 Assert(recent != null, "capture the recent label, not the sidebar count");
                 await Capture(w, "gallery-light", (TextBlock)shell.FindName("TitleText"), recent, searchHint);
+                if (DesktopTextCapture.Enabled) {
+                    var measured = new FrameworkElement[] { (TextBlock)shell.FindName("TitleText"), recent, searchHint };
+                    await CaptureVariant(w, "gallery-light-gray-small", new FrameworkElement[] { recent, searchHint },
+                        TextOptions.TextRenderingModeProperty, TextRenderingMode.Grayscale, measured);
+                    await Capture(w, "gallery-light-restored", measured);
+                }
                 Theme.Apply(true, false);
                 Assert(((SolidColorBrush)shell.Background).Color == Color.FromRgb(28, 28, 28), "dark appearance applies to the existing gallery");
                 await Capture(w, "gallery-dark", (TextBlock)shell.FindName("TitleText"), recent, searchHint);
@@ -1948,7 +1960,11 @@ namespace FrameShelf {
             var focused = Keyboard.FocusedElement;
             var source = new System.Windows.Interop.WindowInteropHelper(window).Handle;
             try {
-                for (int i = 0; i < changed.Length; i++) changed[i].SetValue(property, candidate);
+                for (int i = 0; i < changed.Length; i++) {
+                    changed[i].SetValue(property, candidate);
+                    changed[i].InvalidateMeasure();
+                    changed[i].InvalidateVisual();
+                }
                 window.UpdateLayout();
                 Assert(changed.All(x => Equals(x.GetValue(property), candidate)), name + " applies the requested variant");
                 await Capture(window, name, measured ?? changed);
@@ -1959,6 +1975,9 @@ namespace FrameShelf {
                 for (int i = 0; i < changed.Length; i++) {
                     if (originals[i] == DependencyProperty.UnsetValue) changed[i].ClearValue(property);
                     else changed[i].SetValue(property, originals[i]);
+                    // Restore the display list as well as the dependency property value.
+                    changed[i].InvalidateMeasure();
+                    changed[i].InvalidateVisual();
                 }
                 window.UpdateLayout();
             }
