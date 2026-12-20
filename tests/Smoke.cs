@@ -15,8 +15,10 @@ namespace FrameShelf {
     internal static class Smoke {
         [STAThread]
         public static int Main(string[] args) {
-            if (args.Length == 6 && args[2] == "--desktop-text-process")
-                return CaptureDesktopTextProcess(args[0], args[1], args[3], args[4], args[5]);
+            if (args.Length == 6 && args[2] == "--desktop-text-process") {
+                try { return CaptureDesktopTextProcess(args[0], args[1], args[3], args[4], args[5]); }
+                catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+            }
             string output = Path.GetFullPath(args[0]);
             string demo = Path.GetFullPath(args[1]);
             Directory.CreateDirectory(output);
@@ -268,17 +270,23 @@ namespace FrameShelf {
                         "\"" + data + "\" \"" + sharedPictures + "\" --desktop-text-process " + theme + " " +
                         (state.StartsWith("auto-", StringComparison.Ordinal) ? "auto" : "gray") + " " + run) {
                         UseShellExecute = false,
-                        CreateNoWindow = true
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true
                     };
                     start.EnvironmentVariables["FRAMESHELF_DESKTOP_TEXT_DIR"] = Path.Combine(desktopFolder, "fresh", run);
                     start.EnvironmentVariables.Remove("FRAMESHELF_PREVIEW_DIR");
                     using (var child = System.Diagnostics.Process.Start(start)) {
                         Assert(child != null, "starts independent native text process " + run);
+                        var stdout = child.StandardOutput.ReadToEndAsync();
+                        var stderr = child.StandardError.ReadToEndAsync();
                         if (!child.WaitForExit(30000)) {
                             child.Kill();
                             throw new TimeoutException("Timed out capturing " + run);
                         }
-                        Assert(child.ExitCode == 0, "independent Windows text capture " + run);
+                        Console.Write(stdout.GetAwaiter().GetResult());
+                        Console.Error.Write(stderr.GetAwaiter().GetResult());
+                        Assert(child.ExitCode == 0, "independent Windows text capture " + run + " (exit " + child.ExitCode + ")");
                     }
                 }
             }
