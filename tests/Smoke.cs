@@ -15,6 +15,8 @@ namespace FrameShelf {
     internal static class Smoke {
         [STAThread]
         public static int Main(string[] args) {
+            if (args.Length == 6 && args[2] == "--desktop-text-process")
+                return CaptureDesktopTextProcess(args[0], args[1], args[3], args[4], args[5]);
             string output = Path.GetFullPath(args[0]);
             string demo = Path.GetFullPath(args[1]);
             Directory.CreateDirectory(output);
@@ -247,8 +249,119 @@ namespace FrameShelf {
                 Assert(reopened.Pref("page") == "favorites", "gallery page persists");
                 Assert(reopened.Pref("viewer").Length > 0, "last viewed image persists");
             }
+            if (DesktopTextCapture.Enabled) CaptureDesktopTextMatrix(output, fixtures);
             Console.WriteLine("Passed: SQLite, PNG/JPEG" + (checkWebp ? "/WebP" : "") + ", WPF gallery and viewer, albums, external preview and persisted location.");
             return 0;
+        }
+
+        // Keep capture modes in independent processes, with repeated controls and an
+        // identical image root. Never feed one mode's WPF render state into the next.
+        static void CaptureDesktopTextMatrix(string output, string sharedPictures) {
+            var exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+            var desktopFolder = Environment.GetEnvironmentVariable("FRAMESHELF_DESKTOP_TEXT_DIR");
+            var states = new[] { "auto-a", "gray-a", "gray-b", "auto-b" };
+            foreach (string theme in new[] { "light", "dark" }) {
+                foreach (string state in states) {
+                    string run = theme + "-" + state;
+                    string data = Path.Combine(output, "desktop-text-library", run);
+                    var start = new System.Diagnostics.ProcessStartInfo(exe,
+                        "\"" + data + "\" \"" + sharedPictures + "\" --desktop-text-process " + theme + " " +
+                        (state.StartsWith("auto-", StringComparison.Ordinal) ? "auto" : "gray") + " " + run) {
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    start.EnvironmentVariables["FRAMESHELF_DESKTOP_TEXT_DIR"] = Path.Combine(desktopFolder, "fresh", run);
+                    start.EnvironmentVariables.Remove("FRAMESHELF_PREVIEW_DIR");
+                    using (var child = System.Diagnostics.Process.Start(start)) {
+                        Assert(child != null, "starts independent native text process " + run);
+                        if (!child.WaitForExit(30000)) {
+                            child.Kill();
+                            throw new TimeoutException("Timed out capturing " + run);
+                        }
+                        Assert(child.ExitCode == 0, "independent Windows text capture " + run);
+                    }
+                }
+            }
+        }
+
+        static int CaptureDesktopTextProcess(string data, string pictures, string theme, string mode, string run) {
+            Assert(DesktopTextCapture.Enabled, "fresh capture needs a native desktop output folder");
+            Assert(theme == "light" || theme == "dark", "recognized fixed capture theme");
+            Assert(mode == "auto" || mode == "gray", "recognized fixed capture rendering mode");
+            Assert(!Directory.Exists(data), "fresh capture has isolated library state");
+            Program.ConfigureDpi();
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Theme.Apply(theme == "dark", false);
+            Theme.Styles();
+            using (var library = new Library(data)) {
+                library.SetPref("appearanceTheme", theme);
+                library.AddRoot(pictures);
+                library.Scan(System.Threading.CancellationToken.None);
+                int count = library.List("recent").Count;
+                Assert(count > 0, "shared synthetic root is not empty");
+                var window = new MainWindow(library, null) { ShowInTaskbar = false, ShowActivated = true };
+                Theme.Apply(theme == "dark", false);
+                var shell = (Grid)window.Content;
+                var rendering = mode == "gray" ? TextRenderingMode.Grayscale : TextRenderingMode.Auto;
+                TextOptions.SetTextRenderingMode(shell, rendering);
+                DesktopTextCapture.Prepare(window);
+                window.Loaded += async (sender, e) => {
+                    try {
+                        var gallery = (ListBox)shell.FindName("Gallery");
+                        var search = (TextBlock)shell.FindName("SearchHint");
+                        var title = (TextBlock)shell.FindName("TitleText");
+                        var recentButton = (Button)shell.FindName("RecentButton");
+                        await WaitFor(() => window.IsActive && gallery.Items.Count == count && search.IsVisible,
+                            "fixed gallery view is active and populated");
+                        var recent = Descendant<TextBlock>(recentButton, t => t.Text == "最近添加");
+                        Assert(recent != null && search.Text.Length > 0, "capture real Chinese small labels");
+                        Assert(Theme.Dark == (theme == "dark") && !Theme.HighContrast, "capture preserves requested theme");
+                        Assert(TextOptions.GetTextRenderingMode(recent) == rendering &&
+                            TextOptions.GetTextRenderingMode(search) == rendering,
+                            "both measured small labels inherit the mode fixed before Show");
+                        Assert(TextOptions.GetTextRenderingMode(title) == TextRenderingMode.Grayscale,
+                            "title stays a candidate-independent control");
+                        await Capture(window, "gallery", title, recent, search);
+                        SaveFreshRegions(window, run, "gallery", title, recent, search);
+
+                        Click((Button)shell.FindName("SettingsButton"));
+                        var host = (ContentControl)shell.FindName("SettingsHost");
+                        await WaitFor(() => host.IsVisible && host.Content is Grid, "settings is in the active window");
+                        var nav = Logical<ListBox>(host.Content as Grid).Single(x => x.Name == "SettingsNav");
+                        nav.SelectedIndex = 1;
+                        var paths = Logical<ListBox>(host.Content as Grid).Single(x => x.Name == "ScanDirectories");
+                        paths.SelectedItem = pictures;
+                        window.UpdateLayout();
+                        var row = (ListBoxItem)paths.ItemContainerGenerator.ContainerFromItem(pictures);
+                        var pathLabel = Descendant<TextBlock>(row, t => t.Text == pictures);
+                        Assert(pathLabel != null && TextOptions.GetTextRenderingMode(pathLabel) == rendering,
+                            "settings path inherits the mode fixed before Show");
+                        await Capture(window, "settings", nav, pathLabel);
+                        SaveFreshRegions(window, run, "settings", pathLabel);
+                        window.Close();
+                        window.WaitForWork();
+                        app.Shutdown(0);
+                    } catch (Exception error) {
+                        Console.Error.WriteLine(error);
+                        app.Shutdown(1);
+                    }
+                };
+                return app.Run(window);
+            }
+        }
+
+        static void SaveFreshRegions(Window window, string run, string view, params TextBlock[] labels) {
+            Assert(window.IsActive, "captures keep the FrameShelf window active");
+            var folder = Environment.GetEnvironmentVariable("FRAMESHELF_DESKTOP_TEXT_DIR");
+            using (var process = System.Diagnostics.Process.GetCurrentProcess()) {
+                var lines = labels.Select(label => {
+                    var corner = label.PointToScreen(new Point(0, 0));
+                    var end = label.PointToScreen(new Point(label.ActualWidth, label.ActualHeight));
+                    return FormattableString.Invariant($"{label.Name}\t{label.Text}\t{corner.X:F0}\t{corner.Y:F0}\t{end.X:F0}\t{end.Y:F0}");
+                });
+                File.WriteAllLines(Path.Combine(folder, view + "-regions.tsv"),
+                    new[] { run + "\t" + process.Id, "name\ttext\tleft\ttop\tright\tbottom" }.Concat(lines));
+            }
         }
 
         // Optional measurement, not a time threshold that can make CI flaky.
