@@ -319,10 +319,12 @@ namespace FrameShelf {
                         var search = (TextBlock)shell.FindName("SearchHint");
                         var title = (TextBlock)shell.FindName("TitleText");
                         var recentButton = (Button)shell.FindName("RecentButton");
-                        await WaitFor(() => window.IsActive && gallery.Items.Count == count && search.IsVisible,
-                            "fixed gallery view is active and populated");
+                        await WaitFor(() => {
+                            window.UpdateLayout();
+                            return window.IsActive && gallery.Items.Count == count && search.IsVisible &&
+                                search.Text.Length > 0 && Descendant<TextBlock>(recentButton, t => t.Text == "最近添加") != null;
+                        }, "fixed gallery view is active, populated, and has both Chinese text labels");
                         var recent = Descendant<TextBlock>(recentButton, t => t.Text == "最近添加");
-                        Assert(recent != null && search.Text.Length > 0, "capture real Chinese small labels");
                         Assert(Theme.Dark == (theme == "dark") && !Theme.HighContrast, "capture preserves requested theme");
                         Assert(TextOptions.GetTextRenderingMode(recent) == rendering &&
                             TextOptions.GetTextRenderingMode(search) == rendering,
@@ -340,6 +342,11 @@ namespace FrameShelf {
                         var paths = Logical<ListBox>(host.Content as Grid).Single(x => x.Name == "ScanDirectories");
                         paths.SelectedItem = pictures;
                         window.UpdateLayout();
+                        await WaitFor(() => {
+                            window.UpdateLayout();
+                            var item = paths.ItemContainerGenerator.ContainerFromItem(pictures);
+                            return item != null && Descendant<TextBlock>(item, t => t.Text == pictures) != null;
+                        }, "registered directory is realized and measured");
                         var row = (ListBoxItem)paths.ItemContainerGenerator.ContainerFromItem(pictures);
                         var pathLabel = Descendant<TextBlock>(row, t => t.Text == pictures);
                         Assert(pathLabel != null && TextOptions.GetTextRenderingMode(pathLabel) == rendering,
