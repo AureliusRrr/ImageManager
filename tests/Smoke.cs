@@ -311,7 +311,7 @@ $selectionId = [System.Windows.Automation.SelectionPattern]::Pattern
 $expandId = [System.Windows.Automation.ExpandCollapsePattern]::Pattern
 $pickId = [System.Windows.Automation.SelectionItemPattern]::Pattern
 function Read-Scale {
-    $selected = @($combo.GetCurrentPattern($selectionId).GetCurrentSelection())
+    $selected = @($combo.GetCurrentPattern($selectionId).Current.GetSelection())
     if ($selected.Count -eq 1 -and $selected[0].Current.Name -match '^(\d+)%') { return [int]$Matches[1] }
     return 0
 }
