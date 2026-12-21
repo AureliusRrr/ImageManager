@@ -254,18 +254,37 @@ namespace FrameShelf {
             if (DesktopTextCapture.Enabled) {
                 var chineseFixture = Directory.CreateDirectory(Path.Combine(output, "字号对照", "图库 与 字体")).FullName;
                 File.Copy(Path.Combine(demo, "study-1.jpg"), Path.Combine(chineseFixture, "中文样本.jpg"));
-                CaptureDesktopTextMatrix(output, chineseFixture);
-                ProbeWindowsDisplaySettings();
+                CaptureDesktopTextMatrix(output, chineseFixture, 96);
+                TryScaledDesktopTextMatrix(output, chineseFixture);
             }
             Console.WriteLine("Passed: SQLite, PNG/JPEG" + (checkWebp ? "/WebP" : "") + ", WPF gallery and viewer, albums, external preview and persisted location.");
             return 0;
         }
 
 
-        // Read-only scaling preflight on the disposable Windows runner.
-        static void ProbeWindowsDisplaySettings() {
+        static void TryScaledDesktopTextMatrix(string output, string pictures) {
+            // Opt-in diagnostic branch, on a disposable hosted runner only. The
+            // 100% baseline must be confirmed before touching the active display.
+            if (SelectWindowsScale(0) != 100) return;
+            foreach (int scale in new[] { 125, 150 }) {
+                try {
+                    if (SelectWindowsScale(scale) == scale)
+                        CaptureDesktopTextMatrix(output, pictures, scale == 125 ? 120 : 144);
+                } catch (Exception error) {
+                    Console.WriteLine("No verified " + scale + "% capture: " + error.Message);
+                } finally {
+                    if (SelectWindowsScale(100) != 100)
+                        Console.WriteLine("Could not confirm restoration of 100% on this disposable runner.");
+                }
+                if (SelectWindowsScale(0) != 100) break;
+            }
+        }
+
+        static int SelectWindowsScale(int requested) {
             const string script = @"
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$Requested = [int]$env:FRAMESHELF_DESKTOP_TEXT_REQUESTED_SCALE
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Start-Process 'ms-settings:display'
 $root = $null
@@ -283,15 +302,45 @@ for ($i = 0; $i -lt 20 -and !$root; $i++) {
     }
 }
 if (!$root) { 'No Windows Settings window in this desktop session.'; return }
-'Settings root: ' + $root.Current.Name + ' | ' + $root.Current.ClassName
-$elements = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-foreach ($node in $elements) {
-    $c = $node.Current
-    if ($c.Name -match '(?i)scale|scaling|display resolution|display settings|100%|125%|150%' -or
-        $c.AutomationId -match '(?i)scale|scaling') {
-        $patterns = ($node.GetSupportedPatterns() | ForEach-Object ProgrammaticName) -join ', '
-        '{0} | {1} | id={2} | enabled={3} | {4}' -f $c.Name,$c.ControlType.ProgrammaticName,$c.AutomationId,$c.IsEnabled,$patterns
+$comboSelector = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
+    'SystemSettings_Display_Scaling_ItemSizeOverride_ComboBox')
+$combo = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $comboSelector)
+if (!$combo -or !$combo.Current.IsEnabled) { 'Scale dropdown not available.'; return }
+$selectionId = [System.Windows.Automation.SelectionPattern]::Pattern
+$expandId = [System.Windows.Automation.ExpandCollapsePattern]::Pattern
+$pickId = [System.Windows.Automation.SelectionItemPattern]::Pattern
+function Read-Scale {
+    $selected = @($combo.GetCurrentPattern($selectionId).GetCurrentSelection())
+    if ($selected.Count -eq 1 -and $selected[0].Current.Name -match '^(\d+)%') { return [int]$Matches[1] }
+    return 0
+}
+$initial = Read-Scale
+if ($Requested -eq 0 -or $Requested -eq $initial) { 'SCALE_CONFIRMED=' + $initial; return }
+if (($Requested -notin @(100,125,150)) -or ($initial -notin @(100,125,150))) { 'Unexpected starting or requested scale.'; return }
+$dropdown = $combo.GetCurrentPattern($expandId)
+$dropdown.Expand()
+try {
+    $option = $null
+    for ($i=0; $i -lt 12 -and !$option; $i++) {
+        Start-Sleep -Milliseconds 250
+        $pool = $combo.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+        $available = @($pool | Where-Object {
+            $_.Current.ControlType -eq [System.Windows.Automation.ControlType]::ListItem -and
+            $_.Current.Name -match '^\d+%'
+        })
+        $option = $available | Where-Object { $_.Current.IsEnabled -and $_.Current.Name -match ('^' + $Requested + '%( |$)') } | Select-Object -First 1
     }
+    'Scale options: ' + (($available | ForEach-Object { $_.Current.Name }) -join ', ')
+    if (!$option) { 'Requested standard scale not available.'; return }
+    $option.GetCurrentPattern($pickId).Select()
+    for ($i=0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 250
+        if ((Read-Scale) -eq $Requested) { 'SCALE_CONFIRMED=' + $Requested; return }
+    }
+    'The scale selection could not be confirmed.'
+} finally {
+    try { $dropdown.Collapse() } catch {}
 }
 ";
             var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script));
@@ -300,6 +349,7 @@ foreach ($node in $elements) {
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardOutput = true, RedirectStandardError = true
             };
+            info.EnvironmentVariables["FRAMESHELF_DESKTOP_TEXT_REQUESTED_SCALE"] = requested.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var report = new List<string>();
             try {
                 using (var process = System.Diagnostics.Process.Start(info)) {
@@ -314,20 +364,22 @@ foreach ($node in $elements) {
                 }
             } catch (Exception error) { report.Add("Settings inspection unavailable: " + error.Message); }
             foreach (string line in report) Console.WriteLine(line);
-            File.WriteAllLines(Path.Combine(Environment.GetEnvironmentVariable("FRAMESHELF_DESKTOP_TEXT_DIR"),
-                "display-settings-capabilities.txt"), report);
+            File.AppendAllLines(Path.Combine(Environment.GetEnvironmentVariable("FRAMESHELF_DESKTOP_TEXT_DIR"),
+                "display-settings-capabilities.txt"), new[] { "Requested " + requested }.Concat(report));
+            var result = System.Text.RegularExpressions.Regex.Match(string.Join("\n", report), @"(?m)^SCALE_CONFIRMED=(\d+)\r?$");
+            return result.Success ? int.Parse(result.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : 0;
         }
 
         // Keep capture modes in independent processes, with repeated controls and an
         // identical image root. Never feed one mode's WPF render state into the next.
-        static void CaptureDesktopTextMatrix(string output, string sharedPictures) {
+        static void CaptureDesktopTextMatrix(string output, string sharedPictures, int expectedDpi) {
             var exe = System.Reflection.Assembly.GetExecutingAssembly().Location;
             var desktopFolder = Environment.GetEnvironmentVariable("FRAMESHELF_DESKTOP_TEXT_DIR");
             var states = new[] { "auto-a", "gray-a", "gray-b", "auto-b" };
             foreach (string theme in new[] { "light", "dark" }) {
                 foreach (string state in states) {
                     string run = theme + "-" + state;
-                    string data = Path.Combine(output, "desktop-text-library", run);
+                    string data = Path.Combine(output, "desktop-text-library-" + expectedDpi, run);
                     var start = new System.Diagnostics.ProcessStartInfo(exe,
                         "\"" + data + "\" \"" + sharedPictures + "\" --desktop-text-process " + theme + " " +
                         (state.StartsWith("auto-", StringComparison.Ordinal) ? "auto" : "gray") + " " + run) {
@@ -336,7 +388,9 @@ foreach ($node in $elements) {
                         RedirectStandardOutput = true,
                         RedirectStandardError = true
                     };
-                    start.EnvironmentVariables["FRAMESHELF_DESKTOP_TEXT_DIR"] = Path.Combine(desktopFolder, "fresh", run);
+                    string group = expectedDpi == 96 ? "fresh" : "fresh-" + expectedDpi + "dpi";
+                    start.EnvironmentVariables["FRAMESHELF_DESKTOP_TEXT_DIR"] = Path.Combine(desktopFolder, group, run);
+                    start.EnvironmentVariables["FRAMESHELF_DESKTOP_TEXT_EXPECTED_DPI"] = expectedDpi.ToString(System.Globalization.CultureInfo.InvariantCulture);
                     start.EnvironmentVariables.Remove("FRAMESHELF_PREVIEW_DIR");
                     using (var child = System.Diagnostics.Process.Start(start)) {
                         Assert(child != null, "starts independent native text process " + run);
@@ -430,6 +484,9 @@ foreach ($node in $elements) {
         static void SaveFreshRegions(Window window, string run, string view, params TextBlock[] labels) {
             Assert(window.IsActive, "captures keep the FrameShelf window active");
             var folder = Environment.GetEnvironmentVariable("FRAMESHELF_DESKTOP_TEXT_DIR");
+            var expected = int.Parse(Environment.GetEnvironmentVariable("FRAMESHELF_DESKTOP_TEXT_EXPECTED_DPI"), System.Globalization.CultureInfo.InvariantCulture);
+            var actual = VisualTreeHelper.GetDpi(window).PixelsPerInchX;
+            Assert(Math.Abs(actual - expected) < 0.01, view + " actual window DPI " + actual + " matches requested " + expected);
             using (var process = System.Diagnostics.Process.GetCurrentProcess()) {
                 var lines = labels.Select(label => {
                     var corner = label.PointToScreen(new Point(0, 0));
