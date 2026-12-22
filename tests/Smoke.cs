@@ -315,23 +315,96 @@ namespace FrameShelf {
             File.WriteAllLines(Path.Combine(Environment.GetEnvironmentVariable("FRAMESHELF_DESKTOP_TEXT_DIR"), "display-mode-capabilities.txt"), report);
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "ChangeDisplaySettingsW")]
+        static extern int ChangeDesktopDisplaySettings(ref DesktopDisplayMode mode, uint flags);
+
+        static bool SameDesktopMode(DesktopDisplayMode a, DesktopDisplayMode b) {
+            return a.PelsWidth == b.PelsWidth && a.PelsHeight == b.PelsHeight &&
+                a.BitsPerPel == b.BitsPerPel && a.DisplayFrequency == b.DisplayFrequency &&
+                a.DisplayOrientation == b.DisplayOrientation;
+        }
+
+        // Only temporarily select a mode returned by the actual driver; never
+        // write the registry or synthesize DPI. Verify both mode and rollback.
+        static void TryHigherResolution150(string output, string pictures) {
+            if (!string.Equals(Environment.GetEnvironmentVariable("GITHUB_ACTIONS"), "true", StringComparison.OrdinalIgnoreCase)) return;
+            if (SelectWindowsScale(0) != 100) return;
+            const uint TestMode = 0x00000002;
+            const uint FieldsForResolution = 0x005C0000; // bpp, width, height, frequency
+            var original = NewDesktopDisplayMode();
+            if (!EnumDesktopDisplaySettings(null, -1, ref original)) return;
+            if (original.PelsWidth >= 1920 && original.PelsHeight >= 1080) return;
+            var target = NewDesktopDisplayMode();
+            bool found = false;
+            for (int i = 0; i < 512; i++) {
+                var candidate = NewDesktopDisplayMode();
+                if (!EnumDesktopDisplaySettings(null, i, ref candidate)) break;
+                if (candidate.PelsWidth == 1920 && candidate.PelsHeight == 1080 &&
+                    candidate.BitsPerPel == original.BitsPerPel &&
+                    candidate.DisplayFrequency == original.DisplayFrequency &&
+                    candidate.DisplayOrientation == original.DisplayOrientation) {
+                    target = candidate; found = true; break;
+                }
+            }
+            if (!found) { Console.WriteLine("No matching driver-enumerated 1920x1080 mode."); return; }
+            target.Fields = original.Fields = FieldsForResolution;
+            if (ChangeDesktopDisplaySettings(ref original, TestMode) != 0 ||
+                ChangeDesktopDisplaySettings(ref target, TestMode) != 0) {
+                Console.WriteLine("Driver declined test of temporary mode or rollback; no resolution change attempted.");
+                return;
+            }
+            Console.WriteLine("Temporarily testing driver mode " + DescribeDesktopDisplayMode(target) +
+                " in disposable GitHub runner; original " + DescribeDesktopDisplayMode(original));
+            try {
+                int result = ChangeDesktopDisplaySettings(ref target, 0);
+                Console.WriteLine("Temporary display change result: " + result);
+                if (result != 0) return;
+                System.Threading.Thread.Sleep(1800);
+                var actual = NewDesktopDisplayMode();
+                if (!EnumDesktopDisplaySettings(null, -1, ref actual) || !SameDesktopMode(actual, target)) {
+                    Console.WriteLine("Temporary display mode could not be verified."); return;
+                }
+                Console.WriteLine("Verified temporary native mode: " + DescribeDesktopDisplayMode(actual));
+                if (SelectWindowsScale(150) == 150) CaptureDesktopTextMatrix(output, pictures, 144);
+                else Console.WriteLine("150% standard scale unavailable even at verified 1920x1080.");
+            } catch (Exception error) {
+                Console.WriteLine("No verified temporary-resolution 150% capture: " + error.Message);
+            } finally {
+                bool scaleRestored = SelectWindowsScale(100) == 100;
+                int restore = ChangeDesktopDisplaySettings(ref original, 0);
+                System.Threading.Thread.Sleep(1500);
+                var restored = NewDesktopDisplayMode();
+                bool modeRestored = restore == 0 && EnumDesktopDisplaySettings(null, -1, ref restored) &&
+                    SameDesktopMode(restored, original);
+                if (!scaleRestored && modeRestored) scaleRestored = SelectWindowsScale(100) == 100;
+                bool finalScale = SelectWindowsScale(0) == 100;
+                Console.WriteLine("Original display mode restored: " + modeRestored + "; 100% scale restored: " + (scaleRestored && finalScale));
+                if (!modeRestored || !finalScale)
+                    throw new InvalidOperationException("Disposable runner display rollback could not be verified.");
+            }
+        }
+
         static void TryScaledDesktopTextMatrix(string output, string pictures) {
             ReportDesktopDisplayModes();
             // Opt-in diagnostic branch, on a disposable hosted runner only. The
             // 100% baseline must be confirmed before touching the active display.
             if (SelectWindowsScale(0) != 100) return;
+            bool tried150 = false;
             foreach (int scale in new[] { 125, 150 }) {
                 try {
-                    if (SelectWindowsScale(scale) == scale)
+                    if (SelectWindowsScale(scale) == scale) {
+                        if (scale == 150) tried150 = true;
                         CaptureDesktopTextMatrix(output, pictures, scale == 125 ? 120 : 144);
+                    }
                 } catch (Exception error) {
                     Console.WriteLine("No verified " + scale + "% capture: " + error.Message);
                 } finally {
                     if (SelectWindowsScale(100) != 100)
                         Console.WriteLine("Could not confirm restoration of 100% on this disposable runner.");
                 }
-                if (SelectWindowsScale(0) != 100) break;
+                if (SelectWindowsScale(0) != 100) return;
             }
+            if (!tried150) TryHigherResolution150(output, pictures);
         }
 
         static int SelectWindowsScale(int requested) {
