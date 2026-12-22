@@ -262,7 +262,61 @@ namespace FrameShelf {
         }
 
 
+        // Read-only capabilities probe. Do not install a driver, set registry
+        // DPI values or change resolution merely to obtain a diagnostic result.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        struct DesktopDisplayMode {
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string DeviceName;
+            public ushort SpecVersion, DriverVersion, Size, DriverExtra;
+            public uint Fields;
+            public int PositionX, PositionY;
+            public uint DisplayOrientation, DisplayFixedOutput;
+            public short Color, Duplex, YResolution, TTOption, Collate;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string FormName;
+            public ushort LogPixels;
+            public uint BitsPerPel, PelsWidth, PelsHeight, DisplayFlags, DisplayFrequency;
+            public uint ICMMethod, ICMIntent, MediaType, DitherType, Reserved1, Reserved2, PanningWidth, PanningHeight;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "EnumDisplaySettingsW")]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        static extern bool EnumDesktopDisplaySettings(string deviceName, int modeNumber, ref DesktopDisplayMode mode);
+
+        static DesktopDisplayMode NewDesktopDisplayMode() {
+            return new DesktopDisplayMode {
+                Size = checked((ushort)System.Runtime.InteropServices.Marshal.SizeOf(typeof(DesktopDisplayMode))),
+                DeviceName = string.Empty, FormName = string.Empty
+            };
+        }
+
+        static string DescribeDesktopDisplayMode(DesktopDisplayMode mode) {
+            return mode.PelsWidth + "x" + mode.PelsHeight + " " + mode.BitsPerPel + "bpp " + mode.DisplayFrequency + "Hz";
+        }
+
+        static void ReportDesktopDisplayModes() {
+            var report = new List<string>();
+            try {
+                var current = NewDesktopDisplayMode();
+                if (current.Size != 220) throw new InvalidOperationException("Unexpected DEVMODEW size " + current.Size);
+                bool hasCurrent = EnumDesktopDisplaySettings(null, -1, ref current);
+                report.Add("Current native display mode: " + (hasCurrent ? DescribeDesktopDisplayMode(current) : "unavailable"));
+                var modes = new HashSet<string>();
+                for (int index = 0; index < 512; index++) {
+                    var mode = NewDesktopDisplayMode();
+                    if (!EnumDesktopDisplaySettings(null, index, ref mode)) break;
+                    modes.Add(DescribeDesktopDisplayMode(mode));
+                }
+                report.Add("Enumerated native display modes (read-only): " + modes.Count);
+                foreach (var mode in modes.OrderBy(m => m)) report.Add(mode);
+            } catch (Exception error) { report.Add("Display modes unavailable: " + error.Message); }
+            foreach (string line in report) Console.WriteLine(line);
+            File.WriteAllLines(Path.Combine(Environment.GetEnvironmentVariable("FRAMESHELF_DESKTOP_TEXT_DIR"), "display-mode-capabilities.txt"), report);
+        }
+
         static void TryScaledDesktopTextMatrix(string output, string pictures) {
+            ReportDesktopDisplayModes();
             // Opt-in diagnostic branch, on a disposable hosted runner only. The
             // 100% baseline must be confirmed before touching the active display.
             if (SelectWindowsScale(0) != 100) return;
