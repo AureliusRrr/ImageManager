@@ -1311,6 +1311,9 @@ namespace FrameShelf {
             await CheckActualDrag(w, () => (Grid)shell.FindName("CanvasArea"),
                 area => new Point(area.ActualWidth / 2, area.ActualHeight / 2),
                 new[] { photo.FilePath }, "native fitted-image drag");
+            await CheckExplorerDrag(w, () => (Grid)shell.FindName("CanvasArea"),
+                area => new Point(area.ActualWidth / 2, area.ActualHeight / 2),
+                new[] { photo.FilePath }, "fitted viewer image");
             var heart = (Button)shell.FindName("Heart");
             Click(heart);
             await WaitFor(() => library.ByPath(photo.FilePath)?.Favorite == true && heart.IsEnabled, "favorite updates");
@@ -1577,12 +1580,208 @@ namespace FrameShelf {
             }
         }
 
+
+        // Isolated Windows CI experiment: the destination must be a genuine Explorer folder
+        // window and its shell file view, not a simulated drop receiver.
+        static bool ExplorerDragDiagnostic {
+            get { return Environment.GetEnvironmentVariable("GITHUB_ACTIONS") == "true" &&
+                Environment.GetEnvironmentVariable("GITHUB_REF_NAME") == "codex/frameshelf-explorer-drag"; }
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int length);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool IsWindowVisible(IntPtr hwnd);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool IsChild(IntPtr parent, IntPtr child);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool ShowWindow(IntPtr hwnd, int command);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern short GetAsyncKeyState(int key);
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        struct NativeRect { public int Left, Top, Right, Bottom; }
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+        delegate bool EnumWindowCallback(IntPtr hwnd, IntPtr data);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool EnumChildWindows(IntPtr hwnd, EnumWindowCallback callback, IntPtr data);
+
+        static string NativeClass(IntPtr hwnd) {
+            var name = new System.Text.StringBuilder(256);
+            GetClassName(hwnd, name, name.Capacity);
+            return name.ToString();
+        }
+        static object ComMember(object obj, string name, bool method, params object[] args) {
+            return obj.GetType().InvokeMember(name, method ? System.Reflection.BindingFlags.InvokeMethod :
+                System.Reflection.BindingFlags.GetProperty, null, obj, args);
+        }
+        static string ExplorerFolder(object window) {
+            var url = Convert.ToString(ComMember(window, "LocationURL", false));
+            Uri uri;
+            if (Uri.TryCreate(url, UriKind.Absolute, out uri) && uri.IsFile)
+                return Path.GetFullPath(uri.LocalPath).TrimEnd(Path.DirectorySeparatorChar);
+            return "";
+        }
+        static bool FolderMatches(object window, string folder) {
+            return String.Equals(ExplorerFolder(window), folder.TrimEnd(Path.DirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase);
+        }
+        static object FindExplorerFolder(object shell, string folder) {
+            object windows = ComMember(shell, "Windows", true);
+            int count = Convert.ToInt32(ComMember(windows, "Count", false));
+            for (int i = 0; i < count; i++) {
+                try {
+                    var window = ComMember(windows, "Item", true, i);
+                    if (window != null && FolderMatches(window, folder)) return window;
+                } catch (Exception) { /* other shell windows can disappear while enumerating */ }
+            }
+            return null;
+        }
+        static bool ExplorerFileViewPoint(IntPtr explorer, out ScreenPoint point, out IntPtr defView) {
+            var children = new List<IntPtr>();
+            EnumChildWindows(explorer, (hwnd, data) => { children.Add(hwnd); return true; }, IntPtr.Zero);
+            foreach (var view in children.Where(x => NativeClass(x) == "SHELLDLL_DefView" && IsWindowVisible(x))) {
+                foreach (var host in children.Where(x => IsChild(view, x) && IsWindowVisible(x) &&
+                    (NativeClass(x) == "DirectUIHWND" || NativeClass(x) == "SysListView32"))) {
+                    NativeRect r;
+                    if (!GetWindowRect(host, out r) || r.Right - r.Left < 60 || r.Bottom - r.Top < 60) continue;
+                    foreach (double fy in new[] { .6, .4, .8 }) {
+                        var p = new ScreenPoint(new Point((r.Left + r.Right) / 2, r.Top + (r.Bottom - r.Top) * fy));
+                        IntPtr hit = WindowFromPoint(p);
+                        if (GetAncestor(hit, 2) == explorer && (hit == host || IsChild(host, hit))) {
+                            point = p; defView = view; return true;
+                        }
+                    }
+                }
+            }
+            point = new ScreenPoint(); defView = IntPtr.Zero; return false;
+        }
+        static void AssertNoDragModifiers() {
+            foreach (int key in new[] { 0x10, 0x11, 0x12 })
+                Assert((GetAsyncKeyState(key) & 0x8000) == 0, "no Shift/Ctrl/Alt modifier during Explorer drag");
+        }
+        static async Task CheckExplorerDrag(Window owner, Func<FrameworkElement> source,
+            Func<FrameworkElement, Point> anchor, string[] paths, string label, Func<bool> retained = null) {
+            if (!ExplorerDragDiagnostic) return;
+            var previous = new Rect(owner.Left, owner.Top, owner.Width, owner.Height);
+            var area = SystemParameters.WorkArea;
+            string copies = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+                "frameshelf-explorer-" + Guid.NewGuid().ToString("N"))).FullName;
+            var hashes = paths.Select(Sha256).ToArray();
+            object shell = null, folder = null;
+            bool completed = false;
+            try {
+                Assert(paths.Length > 0 && paths.Select(Path.GetFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == paths.Length &&
+                    paths.All(p => String.Equals(Path.GetPathRoot(p), Path.GetPathRoot(copies), StringComparison.OrdinalIgnoreCase)),
+                    label + " same-volume distinct synthetic files");
+                Assert(!Directory.EnumerateFileSystemEntries(copies).Any(), label + " destination starts empty");
+                var shellType = Type.GetTypeFromProgID("Shell.Application");
+                Assert(shellType != null, "Explorer Shell.Application COM is available");
+                shell = Activator.CreateInstance(shellType);
+                using (var process = System.Diagnostics.Process.Start("explorer.exe", "/n,\"" + copies + "\"")) { }
+                await WaitFor(() => {
+                    folder = FindExplorerFolder(shell, copies);
+                    return folder != null;
+                }, "Explorer COM registers the exact synthetic destination " + copies, 400);
+                IntPtr explorer = new IntPtr(Convert.ToInt64(ComMember(folder, "HWND", false)));
+                uint pid;
+                GetWindowThreadProcessId(explorer, out pid);
+                string processName;
+                using (var process = System.Diagnostics.Process.GetProcessById((int)pid)) processName = process.ProcessName;
+                Assert(pid != System.Diagnostics.Process.GetCurrentProcess().Id &&
+                    String.Equals(processName, "explorer", StringComparison.OrdinalIgnoreCase) &&
+                    NativeClass(explorer) == "CabinetWClass" && FolderMatches(folder, copies),
+                    "real Explorer process PID=" + pid + " HWND=" + explorer + " destination=" + copies);
+                owner.Left = area.Left; owner.Top = area.Top;
+                owner.Width = owner.MinWidth;
+                owner.Height = Math.Max(owner.MinHeight, Math.Min(owner.Height, area.Height));
+                owner.Activate();
+                ShowWindow(explorer, 9); // SW_RESTORE
+                // Some Explorer versions impose a wider minimum than the test window.
+                // Overlap is allowed only if both source points and the verified file-view point are unobscured.
+                Assert(SetWindowPos(explorer, new IntPtr(-1), (int)(area.Right - 540),
+                    (int)(area.Bottom - 425), 540, 425, 0x0040 | 0x0010),
+                    "position the real Explorer window");
+                await Task.Delay(650);
+                owner.UpdateLayout();
+                var control = source();
+                Assert(control != null && control.IsVisible, label + " source is visible");
+                var origin = anchor(control);
+                var start = new ScreenPoint(control.PointToScreen(origin));
+                var threshold = new ScreenPoint(control.PointToScreen(new Point(origin.X + 24, origin.Y + 18)));
+                ScreenPoint finish; IntPtr view;
+                Assert(ExplorerFileViewPoint(explorer, out finish, out view),
+                    "Explorer has a visible native SHELLDLL_DefView file surface");
+                Console.WriteLine(label + " start=" + start.X + "," + start.Y +
+                    " threshold=" + threshold.X + "," + threshold.Y + " drop=" + finish.X + "," + finish.Y +
+                    " file-view HWND=" + view + " hit=" + NativeClass(WindowFromPoint(finish)));
+                Assert(InWindow(owner, start) && InWindow(owner, threshold) &&
+                    GetAncestor(WindowFromPoint(finish), 2) == explorer && FolderMatches(folder, copies),
+                    "source and actual shell file surface are visible in separate processes");
+                AssertNoDragModifiers();
+                await Task.Run(async () => {
+                    MovePointer(start);
+                    await Task.Delay(150);
+                    mouse_event(2, 0, 0, 0, IntPtr.Zero);
+                    try {
+                        await Task.Delay(240);
+                        MovePointer(threshold);
+                        await Task.Delay(800);
+                        MovePointer(finish);
+                        await Task.Delay(750);
+                        AssertNoDragModifiers();
+                        var hit = WindowFromPoint(finish);
+                        Assert(GetAncestor(hit, 2) == explorer && (hit == view || IsChild(view, hit)),
+                            "mouse is over native Explorer file view at drop");
+                    } finally { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+                });
+                await WaitFor(() => paths.All(p => File.Exists(Path.Combine(copies, Path.GetFileName(p)))),
+                    label + " Explorer created all expected destination files", 600);
+                await Task.Delay(450);
+                Assert(FolderMatches(folder, copies), "Explorer still shows the intended destination");
+                Assert(new HashSet<string>(Directory.GetFiles(copies).Select(Path.GetFileName), StringComparer.OrdinalIgnoreCase)
+                    .SetEquals(paths.Select(Path.GetFileName)) && Directory.GetFileSystemEntries(copies).Length == paths.Length,
+                    label + " Explorer file count and names match exactly");
+                for (int i = 0; i < paths.Length; i++) {
+                    var copy = Path.Combine(copies, Path.GetFileName(paths[i]));
+                    Assert(File.Exists(paths[i]) && Sha256(paths[i]).SequenceEqual(hashes[i]) &&
+                        Sha256(copy).SequenceEqual(hashes[i]), label + " copied " + Path.GetFileName(paths[i]) +
+                        " SHA-256=" + BitConverter.ToString(hashes[i]).Replace("-", "") + " with unchanged original");
+                }
+                if (retained != null) Assert(retained(), "Explorer drag retains the selected tiles");
+                completed = true;
+                Console.WriteLine("EXPLORER COPY-ONLY VERIFIED: " + label);
+            } finally {
+                // Close only the dedicated, path-verified folder; never terminate Explorer itself.
+                if (folder != null) {
+                    try { if (FolderMatches(folder, copies)) ComMember(folder, "Quit", true); }
+                    catch (Exception ex) { Console.WriteLine("Explorer cleanup: " + ex.GetType().Name); }
+                }
+                owner.Left = previous.Left; owner.Top = previous.Top;
+                owner.Width = previous.Width; owner.Height = previous.Height;
+                owner.Activate(); owner.UpdateLayout();
+                if (completed) Directory.Delete(copies, true);
+                else Console.WriteLine("Explorer diagnostic incomplete; synthetic destination retained: " + copies);
+            }
+        }
+
         static async Task CheckSelection(Grid shell, ListBox gallery, Library library) {
             var toggle = (Button)shell.FindName("SelectionToggle");
             var favorite = (Button)shell.FindName("BatchFavorite");
             var move = (Button)shell.FindName("BatchMove");
             var delete = (Button)shell.FindName("BatchDelete");
             var viewer = (Grid)shell.FindName("ViewerPage");
+            if (ExplorerDragDiagnostic) {
+                var single = gallery.Items.OfType<Photo>().First(p => !p.Missing && File.Exists(p.FilePath));
+                gallery.SelectedItem = single;
+                await CheckExplorerDrag(Window.GetWindow(gallery), () => {
+                    gallery.ScrollIntoView(single); gallery.UpdateLayout();
+                    return gallery.ItemContainerGenerator.ContainerFromItem(single) as FrameworkElement;
+                }, _ => new Point(42, 40), new[] { single.FilePath }, "single gallery tile");
+            }
             gallery.UnselectAll();
             Click(toggle);
             await WaitFor(() => gallery.SelectionMode == SelectionMode.Multiple && favorite.IsVisible && move.IsVisible && delete.IsVisible,
@@ -1597,6 +1796,12 @@ namespace FrameShelf {
                 gallery.UpdateLayout();
                 return gallery.ItemContainerGenerator.ContainerFromItem(photos[0]) as FrameworkElement;
             }, _ => new Point(42, 40), photos.Select(p => p.FilePath).ToArray(), "native multi-tile drag",
+                () => gallery.SelectedItems.Count == photos.Length &&
+                    new HashSet<string>(gallery.SelectedItems.OfType<Photo>().Select(p => p.Id)).SetEquals(photos.Select(p => p.Id)));
+            await CheckExplorerDrag(Window.GetWindow(gallery), () => {
+                gallery.ScrollIntoView(photos[0]); gallery.UpdateLayout();
+                return gallery.ItemContainerGenerator.ContainerFromItem(photos[0]) as FrameworkElement;
+            }, _ => new Point(42, 40), photos.Select(p => p.FilePath).ToArray(), "multiple gallery tiles",
                 () => gallery.SelectedItems.Count == photos.Length &&
                     new HashSet<string>(gallery.SelectedItems.OfType<Photo>().Select(p => p.Id)).SetEquals(photos.Select(p => p.Id)));
             await Capture(Window.GetWindow(gallery), "gallery-selection");
