@@ -1668,8 +1668,11 @@ namespace FrameShelf {
             if (!ExplorerDragDiagnostic) return;
             var previous = new Rect(owner.Left, owner.Top, owner.Width, owner.Height);
             var area = SystemParameters.WorkArea;
-            string copies = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
+            string runnerTemp = Environment.GetEnvironmentVariable("RUNNER_TEMP");
+            Assert(!String.IsNullOrWhiteSpace(runnerTemp) && Directory.Exists(runnerTemp), "dedicated temporary CI fixture root exists");
+            string copies = Directory.CreateDirectory(Path.Combine(runnerTemp,
                 "frameshelf-explorer-" + Guid.NewGuid().ToString("N"))).FullName;
+            Console.WriteLine("Explorer source roots=" + String.Join(",", paths.Select(Path.GetPathRoot)) + "; destination root=" + Path.GetPathRoot(copies));
             var hashes = paths.Select(Sha256).ToArray();
             object shell = null, folder = null;
             bool completed = false;
