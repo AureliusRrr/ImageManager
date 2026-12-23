@@ -1663,23 +1663,45 @@ namespace FrameShelf {
             foreach (int key in new[] { 0x10, 0x11, 0x12 })
                 Assert((GetAsyncKeyState(key) & 0x8000) == 0, "no Shift/Ctrl/Alt modifier during Explorer drag");
         }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern bool GetVolumePathName(string path, System.Text.StringBuilder volumePath, uint size);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern bool GetVolumeNameForVolumeMountPoint(string mountPoint, System.Text.StringBuilder volumeName, uint size);
+        static string VolumeIdentity(string path) {
+            var mount = new System.Text.StringBuilder(1024);
+            var id = new System.Text.StringBuilder(1024);
+            Assert(GetVolumePathName(path, mount, (uint)mount.Capacity) &&
+                GetVolumeNameForVolumeMountPoint(mount.ToString(), id, (uint)id.Capacity),
+                "actual Windows volume identity is available for " + Path.GetPathRoot(path));
+            return id.ToString();
+        }
         static async Task CheckExplorerDrag(Window owner, Func<FrameworkElement> source,
             Func<FrameworkElement, Point> anchor, string[] paths, string label, Func<bool> retained = null) {
             if (!ExplorerDragDiagnostic) return;
+            await CheckExplorerDragOnVolume(owner, source, anchor, paths, label + " [same volume]", false, retained);
+            await CheckExplorerDragOnVolume(owner, source, anchor, paths, label + " [cross volume]", true, retained);
+        }
+        static async Task CheckExplorerDragOnVolume(Window owner, Func<FrameworkElement> source,
+            Func<FrameworkElement, Point> anchor, string[] paths, string label, bool crossVolume, Func<bool> retained) {
             var previous = new Rect(owner.Left, owner.Top, owner.Width, owner.Height);
             var area = SystemParameters.WorkArea;
             string runnerTemp = Environment.GetEnvironmentVariable("RUNNER_TEMP");
             Assert(!String.IsNullOrWhiteSpace(runnerTemp) && Directory.Exists(runnerTemp), "dedicated temporary CI fixture root exists");
-            string copies = Directory.CreateDirectory(Path.Combine(runnerTemp,
+            string targetRoot = crossVolume ? Path.GetTempPath() : runnerTemp;
+            string copies = Directory.CreateDirectory(Path.Combine(targetRoot,
                 "frameshelf-explorer-" + Guid.NewGuid().ToString("N"))).FullName;
             Console.WriteLine("Explorer source roots=" + String.Join(",", paths.Select(Path.GetPathRoot)) + "; destination root=" + Path.GetPathRoot(copies));
             var hashes = paths.Select(Sha256).ToArray();
             object shell = null, folder = null;
             bool completed = false;
             try {
-                Assert(paths.Length > 0 && paths.Select(Path.GetFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == paths.Length &&
-                    paths.All(p => String.Equals(Path.GetPathRoot(p), Path.GetPathRoot(copies), StringComparison.OrdinalIgnoreCase)),
-                    label + " same-volume distinct synthetic files");
+                Assert(paths.Length > 0 && paths.Select(Path.GetFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() == paths.Length,
+                    label + " distinct synthetic filenames");
+                var targetVolume = VolumeIdentity(copies);
+                var sourceVolumes = paths.Select(VolumeIdentity).ToArray();
+                Console.WriteLine("Explorer source volume GUIDs=" + String.Join(",", sourceVolumes) + "; destination volume GUID=" + targetVolume);
+                Assert(sourceVolumes.All(v => String.Equals(v, targetVolume, StringComparison.OrdinalIgnoreCase) != crossVolume),
+                    label + " verified actual source/destination volume relationship");
                 Assert(!Directory.EnumerateFileSystemEntries(copies).Any(), label + " destination starts empty");
                 var shellType = Type.GetTypeFromProgID("Shell.Application");
                 Assert(shellType != null, "Explorer Shell.Application COM is available");
