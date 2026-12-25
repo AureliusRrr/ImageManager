@@ -38,6 +38,7 @@ namespace FrameShelf {
             CheckGalleryQuery();
             CheckWatchPaths(output, demo);
             CheckBatchScan(output);
+            CheckOfflineRoot(output, demo);
             CheckSiblings(output);
             CheckDuplicates(output);
             CheckDuplicateAliases(output);
@@ -130,6 +131,7 @@ namespace FrameShelf {
                 w.Loaded += async (sender, e) => {
                     try {
                         await CheckSync(w,library,fixtures,output);
+                        await CheckOfflineRootMonitoring(output, demo);
                         await CheckWindow(w, library, first);
                         var autoBackup = Path.Combine(backupFolder,"library.sqlite");
                         await WaitFor(()=>File.Exists(autoBackup),"periodic backup runs while the gallery is open",450);
@@ -523,6 +525,157 @@ namespace FrameShelf {
                 try { lib.Scan(new System.Threading.CancellationToken(true)); }
                 catch (OperationCanceledException) { canceled = true; }
                 Assert(canceled && version == lib.Revision, "a canceled scan leaves the library unchanged");
+            }
+        }
+
+
+        // Simulate a disconnected directory on the same NTFS volume with synthetic
+        // originals kept intact outside the watched path. This is not a removable-drive test.
+        static void CheckOfflineRoot(string output, string demo) {
+            string home = Path.Combine(output, "offline-library");
+            string root = Directory.CreateDirectory(Path.Combine(output, "offline-root")).FullName;
+            string parked = root + "-parked";
+            string replacementRoot = root + "-replacement";
+            string nested = Directory.CreateDirectory(Path.Combine(root, "nested")).FullName;
+            string otherRoot = Directory.CreateDirectory(Path.Combine(output, "offline-other-root")).FullName;
+            string firstPath = Path.Combine(nested, "original.png");
+            string secondPath = Path.Combine(nested, "other.jpg");
+            string onlinePath = Path.Combine(otherRoot, "online.jpg");
+            File.WriteAllBytes(firstPath, Convert.FromBase64String(WorkflowPng));
+            File.Copy(Path.Combine(demo, "study-1.jpg"), secondPath);
+            File.Copy(Path.Combine(demo, "study-3.jpg"), onlinePath);
+            byte[] firstHash = Sha256(firstPath), secondHash = Sha256(secondPath), onlineHash = Sha256(onlinePath);
+            var token = System.Threading.CancellationToken.None;
+            Photo original, second, online;
+            string album;
+            using (var lib = new Library(home)) {
+                lib.AddRoot(root);
+                lib.AddRoot(otherRoot);
+                Assert(!lib.Scan(token) && lib.List("recent").Count == 3, "offline fixture initially indexes both roots");
+                original = lib.ByPath(firstPath);
+                second = lib.ByPath(secondPath);
+                online = lib.ByPath(onlinePath);
+                Assert(original != null && second != null && online != null &&
+                    !string.IsNullOrEmpty(original.Identity) && !string.IsNullOrEmpty(second.Identity),
+                    "offline fixture has stable native file identities");
+                album = lib.AddAlbum("离线收藏夹");
+                lib.Group(album, new[] { original.Id }, true);
+
+                Directory.Move(root, parked);
+                Assert(!Directory.Exists(root) && File.Exists(Path.Combine(parked, "nested", "original.png")),
+                    "synthetic root is absent while its original bytes remain parked");
+                Assert(!lib.Scan(token), "absent scan root finishes without retrying missing files");
+                var all = lib.List("recent");
+                Assert(all.Count == 3 && lib.GalleryCounts().SequenceEqual(new[] { "3", "1" }) &&
+                    GalleryQuery.Apply(all, "", GallerySort.Newest, FileAvailability.Missing).Select(p => p.Id)
+                        .OrderBy(id => id).SequenceEqual(new[] { original.Id, second.Id }.OrderBy(id => id)) &&
+                    GalleryQuery.Apply(all, "", GallerySort.Newest, FileAvailability.Available).Single().Id == online.Id,
+                    "offline scan retains all records and displays missing rather than empty gallery");
+                var favorite = lib.List(album).Single();
+                Assert(favorite.Id == original.Id && favorite.Favorite && favorite.Missing && favorite.Added == original.Added &&
+                    lib.List("favorites").Single().Id == original.Id && lib.ById(second.Id).Missing &&
+                    lib.Roots().Contains(root) && lib.WatchPaths()[root], "absent root keeps favorites, album, dates and watch registration");
+                long revision = lib.Revision;
+                Assert(!lib.Scan(token) && lib.Revision == revision, "repeated offline scans are stable");
+            }
+            using (var lib = new Library(home))
+            using (var peer = new Library(home)) {
+                Assert(peer.ById(original.Id).Missing && peer.List(album).Single().Id == original.Id &&
+                    peer.List("favorites").Single().Favorite, "offline favorite persists across library reopen");
+                Directory.CreateDirectory(nested);
+                File.Copy(Path.Combine(parked, "nested", "original.png"), firstPath);
+                File.SetLastWriteTimeUtc(firstPath, new DateTime(original.Stamp, DateTimeKind.Utc));
+                Assert(new FileInfo(firstPath).Length == original.Size && File.GetLastWriteTimeUtc(firstPath).Ticks == original.Stamp,
+                    "replacement in returned root matches original path, size and timestamp exactly");
+                Assert(!lib.Scan(token), "same-path different-file root scans successfully");
+                var replacement = peer.ByPath(firstPath, includeMissing: false);
+                Assert(replacement != null && replacement.Id != original.Id && replacement.Identity != original.Identity &&
+                    !replacement.Favorite && replacement.Size == original.Size && replacement.Stamp == original.Stamp &&
+                    peer.List(album).Single().Id == original.Id && peer.ById(original.Id).Missing &&
+                    peer.ById(second.Id).Missing && peer.List("recent").Count == 4,
+                    "same-name replacement never inherits offline original favorite or album");
+                byte[] replacementHash = Sha256(firstPath);
+                Directory.Move(root, replacementRoot);
+                Directory.Move(parked, root);
+                Assert(!lib.Scan(token), "restored original directory scans successfully");
+                var recovered = peer.ByPath(firstPath, includeMissing: false);
+                Assert(recovered != null && recovered.Id == original.Id && recovered.Identity == original.Identity &&
+                    recovered.Favorite && recovered.Added == original.Added && !recovered.Missing &&
+                    peer.ByPath(secondPath, includeMissing: false).Id == second.Id &&
+                    peer.ById(replacement.Id).Missing && !peer.ById(replacement.Id).Favorite &&
+                    peer.List(album).Single().Id == original.Id && peer.List("favorites").Single().Id == original.Id &&
+                    peer.GalleryCounts().SequenceEqual(new[] { "4", "1" }), "returned originals regain their own records and favorite without importing duplicates");
+                Assert(firstHash.SequenceEqual(Sha256(firstPath)) && secondHash.SequenceEqual(Sha256(secondPath)) &&
+                    onlineHash.SequenceEqual(Sha256(onlinePath)) &&
+                    replacementHash.SequenceEqual(Sha256(Path.Combine(replacementRoot, "nested", "original.png"))),
+                    "original, online and replacement file SHA-256 unchanged through root reattachment");
+                // A second reconnection exercises multiple missing rows sharing one former path.
+                Directory.Move(root, parked);
+                Assert(!lib.Scan(token) && peer.ById(original.Id).Missing && peer.ById(replacement.Id).Missing,
+                    "both former-path records stay distinct when original root goes offline again");
+                Directory.Move(parked, root);
+                Assert(!lib.Scan(token) && peer.ByPath(firstPath, includeMissing: false).Id == original.Id &&
+                    peer.List(album).Single().Id == original.Id && peer.ById(replacement.Id).Missing &&
+                    peer.List("recent").Count == 4 && firstHash.SequenceEqual(Sha256(firstPath)),
+                    "second original reattachment resolves same-path missing rows by identity");
+                long revision = lib.Revision;
+                Assert(!lib.Scan(token) && lib.Revision == revision, "reconnected unchanged gallery returns to idle scans");
+                Console.WriteLine("offline-root synthetic fixture: original SHA-256 {0}; second {1}; online {2}; replacement {3}",
+                    BitConverter.ToString(firstHash).Replace("-", ""), BitConverter.ToString(secondHash).Replace("-", ""),
+                    BitConverter.ToString(onlineHash).Replace("-", ""), BitConverter.ToString(replacementHash).Replace("-", ""));
+            }
+        }
+
+        static async Task CheckOfflineRootMonitoring(string output, string demo) {
+            string home = Path.Combine(output, "offline-monitor-library");
+            string root = Directory.CreateDirectory(Path.Combine(output, "offline-monitor-root")).FullName;
+            string parked = root + "-parked";
+            string firstPath = Path.Combine(root, "favorite.png");
+            string nextPath = Path.Combine(root, "new.jpg");
+            File.WriteAllBytes(firstPath, Convert.FromBase64String(WorkflowPng));
+            byte[] hash = Sha256(firstPath);
+            using (var library = new Library(home)) {
+                library.AddRoot(root);
+                library.Scan(System.Threading.CancellationToken.None);
+                var original = library.ByPath(firstPath);
+                var album = library.AddAlbum("离线监测");
+                library.Group(album, new[] { original.Id }, true);
+                var window = new MainWindow(library, null) { ShowInTaskbar = false, ShowActivated = false };
+                try {
+                    window.Show();
+                    var gallery = (ListBox)((Grid)window.Content).FindName("Gallery");
+                    await WaitFor(() => gallery.Items.OfType<Photo>().Any(p => p.Id == original.Id && p.Favorite && !p.Missing),
+                        "live offline fixture starts with the favorite visible");
+                    // Let startup scans and thumbnail reads settle before moving the synthetic root.
+                    await Task.Delay(1200);
+                    Directory.Move(root, parked);
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    // The regular 30-second sweep may be needed when a whole watch root disappears.
+                    await WaitFor(() => gallery.Items.OfType<Photo>().Any(p => p.Id == original.Id && p.Favorite && p.Missing)
+                        && library.ById(original.Id).Missing, "live gallery automatically detects missing watched root", 1600);
+                    Console.WriteLine("offline monitor: disappearance detected in {0:F1}s", clock.Elapsed.TotalSeconds);
+                    Assert(gallery.Items.Count == 1 && library.List(album).Single().Id == original.Id,
+                        "live offline gallery retains its visible starred tile and album");
+                    Directory.Move(parked, root);
+                    clock.Restart();
+                    await WaitFor(() => gallery.Items.OfType<Photo>().Any(p => p.Id == original.Id && p.Favorite && !p.Missing)
+                        && !library.ById(original.Id).Missing, "live gallery automatically recovers returned watched root", 1600);
+                    Console.WriteLine("offline monitor: reattachment detected in {0:F1}s", clock.Elapsed.TotalSeconds);
+                    Assert(library.ByPath(firstPath, includeMissing: false).Id == original.Id && library.List(album).Single().Id == original.Id &&
+                        hash.SequenceEqual(Sha256(firstPath)), "live root recovery keeps original identity, album and SHA-256");
+                    await Task.Delay(1000);
+                    clock.Restart();
+                    File.Copy(Path.Combine(demo, "study-1.jpg"), nextPath);
+                    await WaitFor(() => gallery.Items.OfType<Photo>().Any(p => p.FilePath == nextPath && !p.Favorite && !p.Missing),
+                        "reinstalled watcher imports a new image before the next regular sweep", 320);
+                    Console.WriteLine("offline monitor: new-file discovery in {0:F1}s", clock.Elapsed.TotalSeconds);
+                    Assert(gallery.Items.Count == 2 && library.List("favorites").Single().Id == original.Id &&
+                        hash.SequenceEqual(Sha256(firstPath)), "monitor recovery does not lose favorites or alter original bytes");
+                } finally {
+                    window.Close();
+                    window.WaitForWork();
+                    if (!Directory.Exists(root) && Directory.Exists(parked)) Directory.Move(parked, root);
+                }
             }
         }
 
