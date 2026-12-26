@@ -38,6 +38,7 @@ namespace FrameShelf {
             CheckGalleryQuery();
             CheckWatchPaths(output, demo);
             CheckBatchScan(output);
+            CheckMappedDriveReattachment(output, demo);
             CheckSiblings(output);
             CheckDuplicates(output);
             CheckDuplicateAliases(output);
@@ -499,6 +500,187 @@ namespace FrameShelf {
                     Console.WriteLine(FormattableString.Invariant(
                         $"siblings {(baseline ? "individual" : "batch")} {pass / 2}: wall={timer.Elapsed.TotalMilliseconds:F1} ms"));
                 }
+            }
+        }
+
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+        static extern uint QueryDosDevice(string device, System.Text.StringBuilder target, int capacity);
+
+        static string MappedDevice(string letter) {
+            var target = new System.Text.StringBuilder(32768);
+            if (QueryDosDevice(letter, target, target.Capacity) != 0) return target.ToString().Split('\0')[0];
+            int error = System.Runtime.InteropServices.Marshal.GetLastWin32Error();
+            if (error == 2) return null;
+            throw new System.ComponentModel.Win32Exception(error, "QueryDosDevice " + letter);
+        }
+
+        static bool IsOurMapping(string letter, string backing) {
+            return string.Equals(MappedDevice(letter), @"\??\" + Path.GetFullPath(backing).TrimEnd('\\'),
+                StringComparison.OrdinalIgnoreCase);
+        }
+
+        static int Subst(string arguments) {
+            string executable = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "subst.exe");
+            using (var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(executable, arguments) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+            })) {
+                if (!process.WaitForExit(15000)) { process.Kill(); throw new IOException("SUBST did not exit"); }
+                Console.WriteLine("SUBST {0}: exit={1}; {2}{3}", arguments, process.ExitCode,
+                    process.StandardOutput.ReadToEnd(), process.StandardError.ReadToEnd());
+                return process.ExitCode;
+            }
+        }
+
+        static bool MapFixture(string letter, string backing, Dictionary<string, string> owned) {
+            Assert(MappedDevice(letter) == null && !Directory.Exists(letter + @"\"),
+                "selected CI drive letter is still unassigned");
+            int status = Subst(letter + " \"" + backing + "\"");
+            if (IsOurMapping(letter, backing)) {
+                owned.Add(letter, backing);
+                Assert(status == 0, "SUBST returned success for its verified fixture target");
+                Assert(File.ReadAllText(Path.Combine(letter + @"\", "mapping-marker.txt")) ==
+                    File.ReadAllText(Path.Combine(backing, "mapping-marker.txt")),
+                    "mapped drive resolves to this run's synthetic fixture marker");
+                Console.WriteLine("verified mapping {0} => {1}", letter, MappedDevice(letter));
+                return true;
+            }
+            if (MappedDevice(letter) != null) throw new IOException("Unexpected drive target; leaving it untouched: " + letter);
+            Console.WriteLine("SUBST unavailable for this CI runner: " + letter);
+            return false;
+        }
+
+        static void UnmapFixture(string letter, Dictionary<string, string> owned) {
+            string backing;
+            if (!owned.TryGetValue(letter, out backing)) return;
+            if (!IsOurMapping(letter, backing)) throw new IOException("Drive target changed; not removing " + letter);
+            Assert(Subst(letter + " /D") == 0 && MappedDevice(letter) == null,
+                "removed only the verified test mapping " + letter);
+            owned.Remove(letter);
+        }
+
+        // Runs only in the ephemeral Windows Actions fixture directory; never changes physical volumes.
+        static void CheckMappedDriveReattachment(string output, string demo) {
+            if (!string.Equals(Environment.GetEnvironmentVariable("GITHUB_ACTIONS"), "true", StringComparison.OrdinalIgnoreCase)) return;
+            string runnerTemp = Environment.GetEnvironmentVariable("RUNNER_TEMP");
+            Assert(!string.IsNullOrEmpty(runnerTemp) && Path.GetFullPath(output).StartsWith(
+                Path.GetFullPath(runnerTemp).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase),
+                "drive mapping test uses only an isolated RUNNER_TEMP fixture");
+            var letters = Enumerable.Range('R', 'Z' - 'R' + 1).Reverse().Select(c => ((char)c) + ":")
+                .Where(l => MappedDevice(l) == null && !Directory.Exists(l + @"\") &&
+                    !DriveInfo.GetDrives().Any(d => string.Equals(d.Name, l + @"\", StringComparison.OrdinalIgnoreCase)))
+                .Take(2).ToArray();
+            if (letters.Length < 2) { Console.WriteLine("SKIP mapped-drive fixture: fewer than two unused drive letters"); return; }
+            string firstLetter = letters[0], secondLetter = letters[1];
+            string test = Directory.CreateDirectory(Path.Combine(output, "drive-fixture-" + Guid.NewGuid().ToString("N"))).FullName;
+            string originalBacking = Directory.CreateDirectory(Path.Combine(test, "original")).FullName;
+            string foreignBacking = Directory.CreateDirectory(Path.Combine(test, "foreign")).FullName;
+            string onlineDir = Directory.CreateDirectory(Path.Combine(test, "online")).FullName;
+            string originals = Directory.CreateDirectory(Path.Combine(originalBacking, "photos")).FullName;
+            string foreign = Directory.CreateDirectory(Path.Combine(foreignBacking, "photos")).FullName;
+            File.WriteAllText(Path.Combine(originalBacking, "mapping-marker.txt"), Guid.NewGuid().ToString());
+            File.WriteAllText(Path.Combine(foreignBacking, "mapping-marker.txt"), Guid.NewGuid().ToString());
+            string firstPhysical = Path.Combine(originals, "favorite.png");
+            string secondPhysical = Path.Combine(originals, "second.jpg");
+            string onlinePhysical = Path.Combine(onlineDir, "online.jpg");
+            string foreignPhysical = Path.Combine(foreign, "favorite.png");
+            File.WriteAllBytes(firstPhysical, Convert.FromBase64String(WorkflowPng));
+            File.Copy(Path.Combine(demo, "study-1.jpg"), secondPhysical);
+            File.Copy(Path.Combine(demo, "study-3.jpg"), onlinePhysical);
+            File.Copy(firstPhysical, foreignPhysical);
+            File.SetLastWriteTimeUtc(foreignPhysical, File.GetLastWriteTimeUtc(firstPhysical));
+            byte[] firstHash = Sha256(firstPhysical), secondHash = Sha256(secondPhysical), onlineHash = Sha256(onlinePhysical),
+                foreignHash = Sha256(foreignPhysical);
+            Assert(firstHash.SequenceEqual(foreignHash), "foreign fixture is byte-identical but a separate file");
+            string firstRoot = Path.Combine(firstLetter + @"\", "photos"), secondRoot = Path.Combine(secondLetter + @"\", "photos");
+            string firstPath = Path.Combine(firstRoot, "favorite.png"), newPath = Path.Combine(secondRoot, "favorite.png");
+            string home = Path.Combine(test, "library");
+            var token = System.Threading.CancellationToken.None;
+            var owned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try {
+                if (!MapFixture(firstLetter, originalBacking, owned)) { Console.WriteLine("SKIP mapped-drive fixture: first mapping not supported"); return; }
+                // Preflight a second distinct letter against the known test directory, then remove it.
+                if (!MapFixture(secondLetter, foreignBacking, owned)) { Console.WriteLine("SKIP mapped-drive fixture: second mapping not supported"); return; }
+                UnmapFixture(secondLetter, owned);
+                Photo original, second, online;
+                string album, foreignId;
+                using (var lib = new Library(home)) {
+                    lib.AddRoot(firstRoot);
+                    lib.AddRoot(onlineDir);
+                    Assert(!lib.Scan(token) && lib.List("recent").Count == 3, "initial mapped root and independent online root indexed");
+                    original = lib.ByPath(firstPath); second = lib.ByPath(Path.Combine(firstRoot, "second.jpg"));
+                    online = lib.ByPath(onlinePhysical);
+                    Assert(original != null && second != null && online != null &&
+                        !string.IsNullOrEmpty(original.Identity) && !string.IsNullOrEmpty(second.Identity),
+                        "mapped originals have native file identities");
+                    album = lib.AddAlbum("盘符恢复");
+                    lib.Group(album, new[] { original.Id }, true);
+                    UnmapFixture(firstLetter, owned);
+                    Assert(!Directory.Exists(firstRoot) && File.Exists(firstPhysical), "mapping absent while physical fixture remains intact");
+                    bool retry = lib.Scan(token);
+                    Console.WriteLine("unmapped root scan retry={0}", retry);
+                    var all = lib.List("recent");
+                    Assert(all.Count == 3 && GalleryQuery.Apply(all, "", GallerySort.Newest, FileAvailability.Missing)
+                        .Select(p => p.Id).OrderBy(id => id).SequenceEqual(new[] { original.Id, second.Id }.OrderBy(id => id)) &&
+                        GalleryQuery.Apply(all, "", GallerySort.Newest, FileAvailability.Available).Single().Id == online.Id &&
+                        lib.List(album).Single().Id == original.Id && lib.List("favorites").Single().Favorite &&
+                        lib.Roots().Contains(firstRoot), "removed drive retains indexed IDs, favorite, album, root and correct availability");
+                    long rev = lib.Revision;
+                    Assert(!lib.Scan(token) && lib.Revision == rev, "repeated unmapped-root scan is stable without retry");
+                    Assert(MapFixture(firstLetter, originalBacking, owned), "same drive returns");
+                    Assert(!lib.Scan(token) && lib.ByPath(firstPath, false).Id == original.Id &&
+                        lib.ById(original.Id).Favorite && !lib.ById(original.Id).Missing &&
+                        lib.ById(second.Id).Missing == false && lib.List(album).Single().Id == original.Id &&
+                        lib.List("recent").Count == 3, "same-letter reconnection returns original rows");
+                    UnmapFixture(firstLetter, owned);
+                    Assert(!lib.Scan(token) && lib.ById(original.Id).Missing, "old letter disappears again");
+                    Assert(MapFixture(secondLetter, originalBacking, owned), "same backing attached under a new letter");
+                    Assert(!lib.Scan(token) && lib.ById(original.Id).Missing && lib.List("recent").Count == 3 &&
+                        lib.ByPath(newPath, false) == null, "unconfigured new letter is not silently indexed");
+                    lib.AddRoot(secondRoot);
+                    Assert(!lib.Scan(token), "explicitly added new letter scans");
+                    var relocated = lib.ByPath(newPath, false);
+                    Assert(relocated != null && relocated.Id == original.Id && relocated.Identity == original.Identity &&
+                        relocated.Favorite && !relocated.Missing && relocated.Added == original.Added &&
+                        lib.ByPath(Path.Combine(secondRoot, "second.jpg"), false).Id == second.Id &&
+                        lib.List("recent").Count == 3 && lib.List(album).Single().Id == original.Id,
+                        "new configured letter rehomes same native files with their IDs and favorite");
+                    Console.WriteLine("same native identity at different mapped letters: " + original.Identity);
+                    // Reuse the old configured letter for a different backing directory while originals remain online.
+                    Assert(MapFixture(firstLetter, foreignBacking, owned), "old letter is reused for a different fixture directory");
+                    Assert(new FileInfo(firstPath).Length == original.Size &&
+                        File.GetLastWriteTimeUtc(firstPath).Ticks == original.Stamp &&
+                        Sha256(firstPath).SequenceEqual(firstHash), "reused letter contains same-name, same-size, same-time, same-byte foreign file");
+                    Assert(!lib.Scan(token), "reused old letter scans");
+                    var replacement = lib.ByPath(firstPath, false);
+                    Assert(replacement != null && replacement.Id != original.Id && replacement.Identity != original.Identity &&
+                        !string.IsNullOrEmpty(replacement.Identity) && !replacement.Favorite &&
+                        lib.ById(original.Id).FilePath == newPath && lib.ById(original.Id).Favorite &&
+                        lib.List(album).Single().Id == original.Id && lib.List("recent").Count == 4,
+                        "foreign file under reused letter never inherits original favorite or album");
+                    foreignId = replacement.Id;
+                    UnmapFixture(secondLetter, owned);
+                    Assert(!lib.Scan(token) && lib.ById(original.Id).Missing && !lib.ById(foreignId).Missing &&
+                        lib.List("favorites").Single().Id == original.Id, "foreign file stays available while favorite original is offline");
+                    Assert(MapFixture(secondLetter, originalBacking, owned), "original letter returns beside foreign fixture");
+                    Assert(!lib.Scan(token) && !lib.ById(original.Id).Missing && lib.ById(original.Id).Favorite &&
+                        lib.ById(foreignId).Favorite == false && lib.GalleryCounts().SequenceEqual(new[] { "4", "1" }),
+                        "original and foreign fixture remain distinct after reconnection");
+                }
+                using (var reopened = new Library(home)) {
+                    Assert(reopened.ByPath(newPath, false).Id == original.Id && reopened.ById(original.Id).Favorite &&
+                        reopened.List(album).Single().Id == original.Id && reopened.ByPath(firstPath, false).Id == foreignId &&
+                        !reopened.ById(foreignId).Favorite && reopened.List("recent").Count == 4,
+                        "mapped-drive IDs favorites and availability persist across library reopen");
+                }
+                Assert(firstHash.SequenceEqual(Sha256(firstPhysical)) && secondHash.SequenceEqual(Sha256(secondPhysical)) &&
+                    onlineHash.SequenceEqual(Sha256(onlinePhysical)) && foreignHash.SequenceEqual(Sha256(foreignPhysical)),
+                    "all four underlying fixture SHA-256 hashes unchanged");
+                Console.WriteLine("mapped-drive fixture completed: original SHA256={0}; second={1}; online={2}; foreign={3}",
+                    Convert.ToBase64String(firstHash), Convert.ToBase64String(secondHash), Convert.ToBase64String(onlineHash),
+                    Convert.ToBase64String(foreignHash));
+            } finally {
+                foreach (string letter in owned.Keys.ToArray()) UnmapFixture(letter, owned);
             }
         }
 
