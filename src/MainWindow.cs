@@ -142,6 +142,12 @@ namespace FrameShelf {
                 if (e.Delta > 0) scroll.LineLeft(); else scroll.LineRight();
                 e.Handled = true;
             };
+            stage.PreviewMouseRightButtonDown += (s,e) => {
+                if (Current == null) return;
+                stage.ContextMenu = CreateViewerMenu(stage);
+                stage.ContextMenu.IsOpen = true;
+                e.Handled = true;
+            };
             stage.PreviewMouseWheel += ZoomWheel;
             stage.MouseLeftButtonDown += BeginPan;
             stage.MouseMove += MovePan;

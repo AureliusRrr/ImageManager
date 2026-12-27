@@ -20,7 +20,27 @@ namespace FrameShelf {
         bool detailFailed;
         readonly HashSet<Task<List<Photo>>> siblingWorkers = new HashSet<Task<List<Photo>>>();
 
-        bool fullscreenViewer, actualPixels, infoBeforeFullscreen;
+        bool fullscreenViewer, actualPixels, infoBeforeFullscreen, compactViewerToolbar;
+
+        internal ContextMenu CreateViewerMenu(FrameworkElement owner) {
+            var menu = new ContextMenu { PlacementTarget = owner, Placement = PlacementMode.MousePoint };
+            var photo = Current;
+            if (photo == null) return menu;
+            AddMenuItem(menu, "复制文件路径", () => Clipboard.SetText(photo.FilePath));
+            if (!photo.Missing && File.Exists(photo.FilePath)) {
+                AddMenuItem(menu, "复制原文件", () => {
+                    var data = CreateFileExportData(new[] { photo });
+                    if (data == null) throw new FileNotFoundException("找不到原文件。", photo.FilePath);
+                    Clipboard.SetDataObject(data, true);
+                });
+                AddMenuItem(menu, "在资源管理器中显示", () => RevealFile(photo));
+            }
+            if (Find<Button>("EditImage").IsEnabled) AddMenuItem(menu, "编辑图片…", EditCurrent);
+            menu.Items.Add(new Separator());
+            AddMenuItem(menu, photo.Favorite ? "取消收藏" : "加入收藏", () => { _ = ToggleCurrentFavorite(); });
+            AddMenuItem(menu, "适应窗口", ResetZoom);
+            return menu;
+        }
 
         void ToggleImageInfo() {
             if (Current == null) return;
@@ -263,8 +283,11 @@ namespace FrameShelf {
             outline.SetResourceReference(System.Windows.Shapes.Path.StrokeProperty, saved ? "ViewerAccent" : "ViewerInk");
             if (saved) outline.SetResourceReference(System.Windows.Shapes.Path.FillProperty, "ViewerAccent");
             canvas.Children.Add(outline);
-            row.Children.Add(new Viewbox { Width = 16, Height = 16, Margin = new Thickness(0,0,6,0), Child = canvas });
-            row.Children.Add(new TextBlock { Text = saved ? "已收藏" : "收藏", VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new Viewbox { Width = 16, Height = 16, Margin = new Thickness(0,0,compactViewerToolbar ? 0 : 6,0), Child = canvas });
+            if (!compactViewerToolbar) row.Children.Add(new TextBlock { Text = saved ? "已收藏" : "收藏", VerticalAlignment = VerticalAlignment.Center });
+            heart.MinWidth = compactViewerToolbar ? 36 : 78;
+            heart.Padding = compactViewerToolbar ? new Thickness(0) : new Thickness(10,6,10,6);
+            heart.Width = compactViewerToolbar ? 36 : double.NaN;
             heart.Content = row;
             System.Windows.Automation.AutomationProperties.SetName(heart, saved ? "取消收藏 (F)" : "收藏 (F)");
             heart.ToolTip = saved ? "取消收藏 (F)" : "收藏 (F)";
@@ -389,7 +412,7 @@ namespace FrameShelf {
             if (originalPixelSize.Width > 0) label += "  ·  " + (int)originalPixelSize.Width + " × " + (int)originalPixelSize.Height;
             var index = Find<TextBlock>("ImageIndex");
             index.Text = detailFailed ? "仅显示预览 · 点 1:1 重试  ·  " + label : label;
-            index.ToolTip = detailFailed ? "未能读取原始像素。请检查文件是否可用，再点 1:1 或按 Ctrl+1 重试。" : null;
+            index.ToolTip = detailFailed ? "未能读取原始像素。请检查文件是否可用，再点 1:1 或按 Ctrl+1 重试。" : label;
             Find<Button>("ViewerReveal").IsEnabled = Current != null && !Current.Missing && File.Exists(Current.FilePath);
             Find<Button>("Prev").IsEnabled = position > 0;
             Find<Button>("Next").IsEnabled = position < sequence.Count - 1;
@@ -555,6 +578,8 @@ namespace FrameShelf {
             pan.Y = Math.Max(-y, Math.Min(y, pan.Y));
         }
         void ResizeViewer() {
+            bool compact = shell.ActualWidth < 790;
+            if (compact != compactViewerToolbar) { compactViewerToolbar = compact; UpdateHeart(); }
             ReapplyPixelScale();
             ClampPan();
             UpdateZoomText();

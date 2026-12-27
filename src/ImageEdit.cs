@@ -119,13 +119,13 @@ namespace FrameShelf {
         readonly Action<string> reveal;
         readonly Stack<Matrix> undo = new Stack<Matrix>();
         Matrix transform = Matrix.Identity;
-        bool saving;
+        bool saving, showingOriginal;
         string savedPath;
         readonly TextBlock dimensions = new TextBlock(), status = new TextBlock();
         readonly StackPanel tools = new StackPanel { Orientation = Orientation.Horizontal };
         internal readonly Image Preview = new Image { Stretch = Stretch.Uniform };
         internal readonly Button RotateLeftButton, RotateRightButton, FlipHorizontalButton, FlipVerticalButton,
-            UndoButton, ResetButton, SaveButton, CloseButton, RevealButton;
+            UndoButton, ResetButton, CompareButton, SaveButton, CloseButton, RevealButton;
         internal Matrix EditTransform => transform;
 
         internal ImageEditWindow(Window owner, ImageEditCopy copy, BitmapSource preview,
@@ -144,11 +144,15 @@ namespace FrameShelf {
             SetResourceReference(BackgroundProperty, "ViewerBase");
             SetResourceReference(ForegroundProperty, "ViewerInk");
             FontFamily = new FontFamily(Theme.Typeface); FontSize = 14;
-            var layout = new Grid { Margin = new Thickness(18) };
+            var layout = new Grid();
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Content = layout;
+            var surface = new Border { Padding = new Thickness(18), Child = layout };
+            surface.SetResourceReference(Border.BackgroundProperty, "ViewerBase");
+            surface.Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN");
+            TextOptions.SetTextRenderingMode(surface, TextRenderingMode.Grayscale);
+            Content = surface;
 
             var header = new StackPanel { Margin = new Thickness(0,0,0,14) };
             var title = new TextBlock { Text = "编辑图片", FontSize = 25, FontWeight = FontWeights.SemiBold };
@@ -162,6 +166,10 @@ namespace FrameShelf {
             FlipVerticalButton = Tool("垂直翻转", () => Change(ImageEditCopy.FlipVertical));
             UndoButton = Tool("撤销", Undo);
             ResetButton = Tool("重置", Reset);
+            CompareButton = Tool("查看原图", () => {
+                showingOriginal = !showingOriginal;
+                DisplayPreview();
+            });
             var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = tools, Focusable = false };
             header.Children.Add(scroll); layout.Children.Add(header);
@@ -223,17 +231,24 @@ namespace FrameShelf {
             transform = Matrix.Identity; undo.Clear(); UpdatePreview();
         }
         void UpdatePreview() {
-            Preview.Source = ImageEditCopy.Transform(originalPreview, transform);
+            showingOriginal = false; DisplayPreview();
             var size = copy.ResultSize(transform);
             dimensions.Text = "输出尺寸  " + (int)size.Width + " × " + (int)size.Height + " 像素";
             status.Text = "仅编辑副本，原文件和 ComfyUI 工作流信息保持不变。新 PNG 不保留全部原始元数据；动图仅输出当前静态画面。";
             UpdateButtons();
         }
+        void DisplayPreview() {
+            Preview.Source = showingOriginal ? originalPreview : ImageEditCopy.Transform(originalPreview, transform);
+            CompareButton.Content = showingOriginal ? "查看编辑结果" : "查看原图";
+            AutomationProperties.SetName(CompareButton, (string)CompareButton.Content);
+        }
+
         void UpdateButtons() {
             RotateLeftButton.IsEnabled = RotateRightButton.IsEnabled = FlipHorizontalButton.IsEnabled =
                 FlipVerticalButton.IsEnabled = !saving;
             UndoButton.IsEnabled = !saving && undo.Count > 0;
             ResetButton.IsEnabled = !saving && !transform.IsIdentity;
+            CompareButton.IsEnabled = !saving && !transform.IsIdentity;
             SaveButton.IsEnabled = !saving && !transform.IsIdentity;
             CloseButton.IsEnabled = !saving;
             RevealButton.IsEnabled = !saving && savedPath != null;

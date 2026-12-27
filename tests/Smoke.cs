@@ -175,7 +175,14 @@ namespace FrameShelf {
                                 await WaitFor(() => editor.EditTransform.IsIdentity && !editor.SaveButton.IsEnabled, "undo restores the original");
                                 Click(editor.FlipHorizontalButton);
                                 await WaitFor(() => editor.SaveButton.IsEnabled, "flipping enables export");
+                                var pendingTransform = editor.EditTransform;
+                                Click(editor.CompareButton);
+                                await WaitFor(() => (string)editor.CompareButton.Content == "查看编辑结果" && editor.EditTransform == pendingTransform,
+                                    "checking the original does not discard pending edits");
+                                Click(editor.CompareButton);
+                                await WaitFor(() => (string)editor.CompareButton.Content == "查看原图", "comparing returns to edited preview");
                                 await Capture(editor, "editor");
+
                                 Click(editor.SaveButton);
                                 await WaitFor(() => File.Exists(editDestination) && editor.RevealButton.IsEnabled, "editor writes a new PNG copy", 320);
                                 Click(editor.RevealButton);
@@ -183,6 +190,32 @@ namespace FrameShelf {
                                 Assert(Sha256(externalPath).SequenceEqual(externalHash), "editor never rewrites the original ComfyUI workflow PNG");
                                 Click(editor.CloseButton);
                                 await WaitFor(() => !editor.IsVisible && imageName.Text == Path.GetFileName(externalPath), "closing editor returns to the same viewer image");
+                                // Another realistic scenario: open an ordinary photograph, compare,
+                                // and leave without creating or altering any files.
+                                Click(nextPhoto);
+                                await WaitFor(() => imageName.Text == Path.GetFileName(neighbor) && edit.IsEnabled, "neighbor photo is ready for editing");
+                                var beforeNeighbor = Sha256(neighbor);
+                                Click(edit);
+                                await WaitFor(() => Application.Current.Windows.OfType<ImageEditWindow>().Any(x => x.IsVisible), "editor opens a real photograph");
+                                var photoEditor = Application.Current.Windows.OfType<ImageEditWindow>().Single(x => x.IsVisible);
+                                Click(photoEditor.RotateRightButton);
+                                await WaitFor(() => photoEditor.SaveButton.IsEnabled, "real photograph rotates in preview");
+                                await Capture(photoEditor, "editor-photo");
+                                Click(photoEditor.CloseButton);
+                                await WaitFor(() => !photoEditor.IsVisible, "cancel returns without saving");
+                                Assert(beforeNeighbor.SequenceEqual(Sha256(neighbor)), "cancelled editing leaves the original photo unchanged");
+                                Click((Button)shell.FindName("Prev"));
+                                await WaitFor(() => imageName.Text == Path.GetFileName(externalPath) && edit.IsEnabled, "return to workflow source");
+                                var viewerMenu = external.CreateViewerMenu((Grid)shell.FindName("CanvasArea"));
+                                viewerMenu.IsOpen = true;
+                                await WaitFor(() => viewerMenu.IsOpen, "viewer context menu opens with file actions");
+                                await CaptureSurface(viewerMenu, "viewer-menu");
+                                var menuReveal = viewerMenu.Items.OfType<MenuItem>().Single(x => (string)x.Header == "在资源管理器中显示");
+                                revealedImage = null;
+                                menuReveal.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, menuReveal));
+                                await WaitFor(() => revealedImage == externalPath, "viewer menu reveal follows current photo");
+                                viewerMenu.IsOpen = false;
+
 
                                 Click((Button)shell.FindName("Heart"));
                                 await WaitFor(() => library.ByPath(externalPath)?.Favorite == true && ((Button)shell.FindName("Heart")).IsEnabled, "external favorite is added");
