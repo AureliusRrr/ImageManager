@@ -64,10 +64,10 @@ namespace FrameShelf {
             Set(resources, "Edge", "#E7E7E7", "#363636");
             Set(resources, "Well", "#F3F3F3", "#262626");
             Set(resources, "Hover", "#ECECEC", "#303030");
-            Set(resources, "Accent", "#202020", "#F2F2F2");
-            Set(resources, "Tint", "#E7E7E7", "#343434");
-            Set(resources, "PrimaryHover", "#404040", "#D8D8D8");
-            Set(resources, "OnAccent", "#FFFFFF", "#171717");
+            Set(resources, "Accent", "#275995", "#B3CEF8");
+            Set(resources, "Tint", "#E0EBFA", "#2E3A4B");
+            Set(resources, "PrimaryHover", "#204B80", "#D0E1FA");
+            Set(resources, "OnAccent", "#FFFFFF", "#111D30");
             Set(resources, "Focus", "#1666C5", "#87B8FF");
             Set(resources, "StatusInk", "#156956", "#7CD9BE");
             Set(resources, "WarningInk", "#A23720", "#FFBD9F");
@@ -106,7 +106,7 @@ namespace FrameShelf {
             Set(resources, "ViewerHover", "#404040");
             Set(resources, "ViewerInk", "#F5F5F5");
             Set(resources, "ViewerMuted", "#B0B0B0");
-            Set(resources, "ViewerAccent", "#FFFFFF");
+            Set(resources, "ViewerAccent", "#B3CEF8");
             Set(resources, "ViewerTint", "#464646");
             if (HighContrast) {
                 // Use the actual user-selected contrast scheme, not a dark theme look-alike.

@@ -295,13 +295,21 @@
   </Style>
 
   <Style TargetType="ComboBoxItem">
-    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-    <Setter Property="Padding" Value="10,7"/>
+    <Setter Property="Foreground" Value="{DynamicResource MenuInk}"/>
+    <Setter Property="Padding" Value="10,8"/>
+    <Setter Property="MinHeight" Value="36"/>
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ComboBoxItem">
-          <Border x:Name="Fill" CornerRadius="5" Background="Transparent" Padding="{TemplateBinding Padding}">
-            <ContentPresenter VerticalAlignment="Center"/>
+          <Border x:Name="Fill" CornerRadius="8" Background="Transparent" Padding="{TemplateBinding Padding}">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
+              <ContentPresenter VerticalAlignment="Center"/>
+              <Path x:Name="Chosen" Grid.Column="1" Data="M2,7 L6,11 L14,3" Visibility="Collapsed"
+                    Stroke="{DynamicResource Accent}" StrokeThickness="1.7" StrokeStartLineCap="Round"
+                    StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+            </Grid>
           </Border>
           <ControlTemplate.Triggers>
             <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Fill" Property="Background" Value="{DynamicResource MenuHighlight}"/>
@@ -310,6 +318,7 @@
             <Trigger Property="IsSelected" Value="True">
               <Setter TargetName="Fill" Property="Background" Value="{DynamicResource Tint}"/>
               <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+              <Setter TargetName="Chosen" Property="Visibility" Value="Visible"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource MenuDisabled}"/></Trigger>
           </ControlTemplate.Triggers>

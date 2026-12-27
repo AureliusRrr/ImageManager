@@ -1,11 +1,12 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$DeliveredInno, [Parameter(Mandatory)][string]$LegacyMsi, [Parameter(Mandatory)][string]$FirstInno)
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$DeliveredInno, [Parameter(Mandatory)][string]$LegacyMsi, [Parameter(Mandatory)][string]$FirstInno, [Parameter(Mandatory)][string]$BaselineInno)
 $ErrorActionPreference = 'Stop'
 $Setup = (Resolve-Path -LiteralPath $Setup).Path
 $PreviousInno = (Resolve-Path -LiteralPath $PreviousInno).Path
 $DeliveredInno = (Resolve-Path -LiteralPath $DeliveredInno).Path
 $LegacyMsi = (Resolve-Path -LiteralPath $LegacyMsi).Path
 $FirstInno = (Resolve-Path -LiteralPath $FirstInno).Path
+$BaselineInno = (Resolve-Path -LiteralPath $BaselineInno).Path
 $key = 'HKCU:\Software\FrameShelf\Inno'
 $legacyKey = 'HKCU:\Software\FrameShelf\Install'
 $default = Join-Path $env:LOCALAPPDATA 'Programs\FrameShelf'
@@ -174,7 +175,7 @@ function CheckFavoriteUpgrade($baseline, $baselineVersion, $label) {
             CheckFavorite $alternate $photo -SetFavorite
             Check (Test-Path -LiteralPath (Join-Path $gallery 'library.sqlite')) 'old installed app wrote a real gallery database'
             SilentSetup $Setup ("upgrade-favorite-$label")
-            CheckInstall $alternate '1.2.0'
+            CheckInstall $alternate '1.3.0'
             CheckFavorite $alternate $photo
             Check ((Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash -eq $hash) 'upgrade preserves the original PNG byte-for-byte'
         } finally {
@@ -336,21 +337,21 @@ try {
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'removing legacy MSI preserves the library area'
 
     SilentSetup $Setup 'defaults'
-    CheckInstall $default '1.2.0'
+    CheckInstall $default '1.3.0'
     Uninstall $default 'uninstall-default'
     Check ([InnoControls]::BrandedExecutable($Setup)) 'setup executable contains the FrameShelf icon'
     CustomWizard
-    CheckInstall $alternate '1.2.0'
+    CheckInstall $alternate '1.3.0'
     Check ([InnoControls]::BrandedExecutable((Join-Path $alternate 'FrameShelf.exe'))) 'installed executable contains the FrameShelf icon'
     CheckInstalledWebp $alternate
     SilentSetup $PreviousInno 'downgrade-blocked' $false
-    CheckInstall $alternate '1.2.0'
+    CheckInstall $alternate '1.3.0'
     Uninstall $alternate 'uninstall-before-upgrade'
     Run $PreviousInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
     CheckInstall $alternate '1.1.16'
     CheckLockedUpgrade $alternate '1.1.16'
     SilentSetup $Setup 'upgrade-from-1.1.16'
-    CheckInstall $alternate '1.2.0'
+    CheckInstall $alternate '1.3.0'
     Uninstall $alternate 'uninstall-custom'
     Check (!(Test-Path $key) -and !(Test-Path (Join-Path $alternate 'FrameShelf.exe'))) 'uninstall removes application files and its setup record'
     foreach ($ext in 'jpg','jpeg','png','webp') {
@@ -360,6 +361,7 @@ try {
     CheckFavoriteUpgrade $PreviousInno '1.1.16' 'installed-83e7070a'
     CheckFavoriteUpgrade $DeliveredInno '1.1.16' 'delivered-b5534b7'
     CheckFavoriteUpgrade $FirstInno '1.1.9' 'first-inno'
+    CheckFavoriteUpgrade $BaselineInno '1.2.0' 'baseline-8e6f1f4'
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'upgrade and uninstall do not remove the library'
 } finally {
     if (Test-Path $key) {

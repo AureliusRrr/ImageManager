@@ -20,7 +20,39 @@ namespace FrameShelf {
         bool detailFailed;
         readonly HashSet<Task<List<Photo>>> siblingWorkers = new HashSet<Task<List<Photo>>>();
 
-        bool fullscreenViewer, actualPixels, infoBeforeFullscreen;
+        bool fullscreenViewer, actualPixels, infoBeforeFullscreen, compactViewerToolbar;
+
+        internal ContextMenu CreateViewerMenu(FrameworkElement owner) {
+            var menu = new ContextMenu { PlacementTarget = owner, Placement = PlacementMode.MousePoint };
+            // The picture canvas is neutral dark even when the library is light.
+            // Its menu should follow that surface, rather than flashing a white popup.
+            if (!Theme.HighContrast) {
+                menu.Resources["MenuGlass"] = Theme.Brush("ViewerSurface");
+                menu.Resources["MenuEdge"] = Theme.Brush("ViewerEdge");
+                menu.Resources["MenuDivider"] = Theme.Brush("ViewerEdge");
+                menu.Resources["MenuInk"] = Theme.Brush("ViewerInk");
+                menu.Resources["MenuMuted"] = Theme.Brush("ViewerMuted");
+                menu.Resources["MenuDisabled"] = Theme.Brush("ViewerMuted");
+                menu.Resources["MenuHighlight"] = Theme.Brush("ViewerHover");
+                menu.Resources["MenuHighlightInk"] = Theme.Brush("ViewerInk");
+            }
+            var photo = Current;
+            if (photo == null) return menu;
+            AddMenuItem(menu, "复制文件路径", () => Clipboard.SetText(photo.FilePath));
+            if (!photo.Missing && File.Exists(photo.FilePath)) {
+                AddMenuItem(menu, "复制原文件", () => {
+                    var data = CreateFileExportData(new[] { photo });
+                    if (data == null) throw new FileNotFoundException("找不到原文件。", photo.FilePath);
+                    Clipboard.SetDataObject(data, true);
+                });
+                AddMenuItem(menu, "在资源管理器中显示", () => RevealFile(photo));
+            }
+            if (Find<Button>("EditImage").IsEnabled) AddMenuItem(menu, "编辑图片…", EditCurrent);
+            menu.Items.Add(new Separator());
+            AddMenuItem(menu, photo.Favorite ? "取消收藏" : "加入收藏", () => { _ = ToggleCurrentFavorite(); });
+            AddMenuItem(menu, "适应窗口", ResetZoom);
+            return menu;
+        }
 
         void ToggleImageInfo() {
             if (Current == null) return;
@@ -53,7 +85,7 @@ namespace FrameShelf {
                 ? (int)originalPixelSize.Width + " × " + (int)originalPixelSize.Height + " 像素" : "—";
             Find<TextBlock>("InfoModified").Text = photo.Stamp > 0 && photo.Stamp <= DateTime.MaxValue.Ticks
                 ? new DateTime(photo.Stamp, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "—";
-            Find<Button>("InfoReveal").IsEnabled = !photo.Missing;
+            Find<Button>("InfoReveal").IsEnabled = !photo.Missing && File.Exists(photo.FilePath);
         }
         WindowState windowStateBeforeViewer;
         WindowStyle windowStyleBeforeViewer;
@@ -263,8 +295,11 @@ namespace FrameShelf {
             outline.SetResourceReference(System.Windows.Shapes.Path.StrokeProperty, saved ? "ViewerAccent" : "ViewerInk");
             if (saved) outline.SetResourceReference(System.Windows.Shapes.Path.FillProperty, "ViewerAccent");
             canvas.Children.Add(outline);
-            row.Children.Add(new Viewbox { Width = 16, Height = 16, Margin = new Thickness(0,0,6,0), Child = canvas });
-            row.Children.Add(new TextBlock { Text = saved ? "已收藏" : "收藏", VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new Viewbox { Width = 16, Height = 16, Margin = new Thickness(0,0,compactViewerToolbar ? 0 : 6,0), Child = canvas });
+            if (!compactViewerToolbar) row.Children.Add(new TextBlock { Text = saved ? "已收藏" : "收藏", VerticalAlignment = VerticalAlignment.Center });
+            heart.MinWidth = compactViewerToolbar ? 36 : 78;
+            heart.Padding = compactViewerToolbar ? new Thickness(0) : new Thickness(10,6,10,6);
+            heart.Width = compactViewerToolbar ? 36 : double.NaN;
             heart.Content = row;
             System.Windows.Automation.AutomationProperties.SetName(heart, saved ? "取消收藏 (F)" : "收藏 (F)");
             heart.ToolTip = saved ? "取消收藏 (F)" : "收藏 (F)";
@@ -304,6 +339,7 @@ namespace FrameShelf {
             imageName.Text = photo.Name;
             imageName.ToolTip = photo.FilePath + "\n拖动文件名可将原图复制到其他窗口";
             originalPixelSize = new Size();
+            Find<Button>("EditImage").IsEnabled = false;
             detailFailed = false;
             UpdateViewerPosition();
             UpdateHeart();
@@ -330,6 +366,8 @@ namespace FrameShelf {
                 if (version != loadVersion || closing) return;
                 originalPixelSize = size;
                 full.Source = bitmap;
+                Find<Button>("EditImage").IsEnabled = !photo.Missing && ImageEditCopy.CanEdit(size);
+                Find<Button>("EditImage").ToolTip = ImageEditCopy.CanEdit(size) ? "编辑图片 (Ctrl+E)" : "图片太大，暂不支持在帧集中编辑";
                 Find<Button>("ZoomIn").IsEnabled = Find<Button>("ZoomOut").IsEnabled = Find<Button>("ActualPixels").IsEnabled = true;
                 Find<StackPanel>("ImageError").Visibility = Visibility.Collapsed;
                 UpdateViewerPosition();
@@ -386,7 +424,8 @@ namespace FrameShelf {
             if (originalPixelSize.Width > 0) label += "  ·  " + (int)originalPixelSize.Width + " × " + (int)originalPixelSize.Height;
             var index = Find<TextBlock>("ImageIndex");
             index.Text = detailFailed ? "仅显示预览 · 点 1:1 重试  ·  " + label : label;
-            index.ToolTip = detailFailed ? "未能读取原始像素。请检查文件是否可用，再点 1:1 或按 Ctrl+1 重试。" : null;
+            index.ToolTip = detailFailed ? "未能读取原始像素。请检查文件是否可用，再点 1:1 或按 Ctrl+1 重试。" : label;
+            Find<Button>("ViewerReveal").IsEnabled = Current != null && !Current.Missing && File.Exists(Current.FilePath);
             Find<Button>("Prev").IsEnabled = position > 0;
             Find<Button>("Next").IsEnabled = position < sequence.Count - 1;
         }
@@ -452,6 +491,8 @@ namespace FrameShelf {
                     if (fullscreenViewer) SetViewerFullscreen(false);
                     else CloseViewer();
                 }
+                else if (e.Key == Key.E && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) { if (!e.IsRepeat && Find<Button>("ViewerReveal").IsEnabled) ReportErrors(RevealCurrent); }
+                else if (e.Key == Key.E && Keyboard.Modifiers == ModifierKeys.Control) { if (!e.IsRepeat && Find<Button>("EditImage").IsEnabled) ReportErrors(EditCurrent); }
                 else if (e.Key == Key.I && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleImageInfo(); }
                 else if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleViewerFullscreen(); }
                 else if (e.Key == Key.Left) Step(-1);
@@ -549,6 +590,8 @@ namespace FrameShelf {
             pan.Y = Math.Max(-y, Math.Min(y, pan.Y));
         }
         void ResizeViewer() {
+            bool compact = shell.ActualWidth < 790;
+            if (compact != compactViewerToolbar) { compactViewerToolbar = compact; UpdateHeart(); }
             ReapplyPixelScale();
             ClampPan();
             UpdateZoomText();
