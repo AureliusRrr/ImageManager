@@ -19,6 +19,13 @@ namespace FrameShelf {
                 FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsMeasure));
         public static void SetTileWidth(DependencyObject owner, double value) { owner.SetValue(TileWidthProperty, value); }
         public static double GetTileWidth(DependencyObject owner) { return (double)owner.GetValue(TileWidthProperty); }
+        // Full and portrait modes preserve whole pictures; only explicit crop mode fills a landscape card.
+        public static readonly DependencyProperty ThumbnailLayoutProperty = DependencyProperty.RegisterAttached(
+            "ThumbnailLayout", typeof(int), typeof(Tiles), new FrameworkPropertyMetadata(0,
+                FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsMeasure));
+        public static void SetThumbnailLayout(DependencyObject owner,int value) { owner.SetValue(ThumbnailLayoutProperty,value); }
+        public static int GetThumbnailLayout(DependencyObject owner) { return (int)owner.GetValue(ThumbnailLayoutProperty); }
+        internal static double ThumbnailRatio(int value) => value == 2 ? .72 : value == 1 ? 1.35 : 1.0;
         double offset, width, height, total, row = 208;
         int columns=1;
         ItemsControl Owner {get{return ItemsControl.GetItemsOwner(this);}}
@@ -27,7 +34,7 @@ namespace FrameShelf {
             height=double.IsInfinity(available.Height)?600:Math.Max(1,available.Height);
             int count = Owner.Items.Count;
             int nextColumns = Math.Max(1, (int)(width / Math.Max(100, GetTileWidth(this))));
-            double nextRow = Math.Round((width / nextColumns - 14) * 0.72) + 15 + (GetPhotosOnly(this) ? 0 : 32);
+            double nextRow = Math.Round((width / nextColumns - 14) * ThumbnailRatio(GetThumbnailLayout(this))) + 15 + (GetPhotosOnly(this) ? 0 : 32);
             if (nextColumns != columns || nextRow != row) {
                 offset = (FirstIndex / nextColumns + offset / row % 1) * nextRow;
                 columns = nextColumns;

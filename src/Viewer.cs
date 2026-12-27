@@ -232,6 +232,7 @@ namespace FrameShelf {
             if (index < 0) return;
             external = fromExplorer;
             Find<Grid>("ViewerPage").Visibility = Visibility.Visible;
+            Motion.Present(Find<Grid>("ViewerPage"), 7);
             Find<Grid>("LibraryPage").IsEnabled = false;
             Theme.ApplyFrame(this, viewer: true);
             settingFilm = true;
@@ -262,6 +263,7 @@ namespace FrameShelf {
             film.ItemsSource = null;
             Find<Grid>("ViewerPage").Visibility = Visibility.Collapsed;
             Find<Grid>("LibraryPage").IsEnabled = true;
+            Motion.Present(Find<Grid>("LibraryPage"), 5);
             Theme.ApplyFrame(this);
             external = false;
             if (!wasExternal) library.SetPref("viewer", "");
@@ -366,6 +368,7 @@ namespace FrameShelf {
                 if (version != loadVersion || closing) return;
                 originalPixelSize = size;
                 full.Source = bitmap;
+                Motion.Fade(full, .86, 130);
                 Find<Button>("EditImage").IsEnabled = !photo.Missing && ImageEditCopy.CanEdit(size);
                 Find<Button>("EditImage").ToolTip = ImageEditCopy.CanEdit(size) ? "编辑图片 (Ctrl+E)" : "图片太大，暂不支持在帧集中编辑";
                 Find<Button>("ZoomIn").IsEnabled = Find<Button>("ZoomOut").IsEnabled = Find<Button>("ActualPixels").IsEnabled = true;

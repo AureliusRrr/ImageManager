@@ -29,6 +29,7 @@ namespace FrameShelf {
         readonly ComboBox sortPhotos, filterFiles;
         readonly DispatcherTimer searchDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
         readonly StackPanel albumNav;
+        MotionRail sidebarRail;
         readonly Grid stage;
         readonly Image full;
         readonly ScaleTransform scale = new ScaleTransform(1, 1);
@@ -73,6 +74,7 @@ namespace FrameShelf {
             searchBox = Find<TextBox>("SearchBox"); sortPhotos = Find<ComboBox>("SortPhotos"); filterFiles = Find<ComboBox>("FilterFiles");
             ConfigureGalleryQuery();
             ConfigureWorkspace();
+            sidebarRail = new MotionRail(Find<Canvas>("SidebarMotionLayer"), true);
             albumNav = Find<StackPanel>("AlbumNav");
             stage = Find<Grid>("CanvasArea"); full = Find<Image>("FullImage");
             var transform = new TransformGroup();
@@ -318,10 +320,12 @@ namespace FrameShelf {
 
         void Navigate(string next) {
             DismissFavoriteNotice();
-            if (next != page) SetSelectionMode(false);
+            bool changed = next != page;
+            if (changed) SetSelectionMode(false);
             SaveLocation();
             page = next; library.SetPref("page", next); library.SetPref("viewer", "");
             RefreshGallery(library.Pref("anchor:" + page), false);
+            if (changed) Motion.Present(Find<Grid>("Workspace"), 5);
         }
 
         void RefreshGallery(string anchor, bool retainSelection = true) {
@@ -334,19 +338,22 @@ namespace FrameShelf {
             Find<TextBlock>("TitleText").Text = album != null ? album[1] : page == Favorites ? "我的收藏" : "最近添加";
             var counts = page == Recent ? new[] { pagePhotos.Count.ToString(), pagePhotos.Count(p => p.Favorite).ToString() }
                 : library.GalleryCounts();
-            Theme.Nav(Find<Button>("RecentButton"), Theme.Clock, "最近添加", page == Recent, counts[0]);
-            Theme.Nav(Find<Button>("FavoritesButton"), Theme.Heart, "我的收藏", page == Favorites, counts[1]);
+            Theme.Nav(Find<Button>("RecentButton"), Theme.Clock, "最近添加", page == Recent, counts[0], slide:true);
+            Theme.Nav(Find<Button>("FavoritesButton"), Theme.Heart, "我的收藏", page == Favorites, counts[1], slide:true);
 
             albumNav.Children.Clear();
+            Button active = page == Recent ? Find<Button>("RecentButton") : page == Favorites ? Find<Button>("FavoritesButton") : null;
             foreach (var a in albums) {
                 var button = new Button { Margin = new Thickness(0, 0, 0, 3) };
-                Theme.Nav(button, Theme.Album, a[1], page == a[0], a[2]);
+                Theme.Nav(button, Theme.Album, a[1], page == a[0], a[2], slide:true);
+                if (page == a[0]) active = button;
                 button.Click += (s, e) => ReportErrors(() => Navigate(a[0]));
                 button.ContextMenu = new ContextMenu();
                 AddMenuItem(button.ContextMenu, "重命名…", () => EditAlbum(a));
                 AddMenuItem(button.ContextMenu, "删除收藏夹…", () => DeleteAlbum(a));
                 albumNav.Children.Add(button);
             }
+            sidebarRail?.Select(page,active);
         }
 
         void ConfigureGalleryQuery() {

@@ -44,6 +44,12 @@ namespace FrameShelf {
             Theme.Nav(Find<Button>("SettingsButton"), Theme.Gear, "图库设置", false);
             Bind("LibrarySources", () => OpenSettingsAt(1));
             SetPanelVisible(library.Pref("showSidebar", "1") != "0");
+            int thumbnailMode;
+            if (!int.TryParse(library.Pref("thumbnailLayout","0"),out thumbnailMode) || thumbnailMode<0 || thumbnailMode>2) thumbnailMode=0;
+            SetThumbnailLayout(thumbnailMode,false);
+            Bind("ThumbnailLayoutButton", OpenThumbnailLayoutMenu);
+            workspace.SizeChanged += (s,e)=> Find<Button>("ThumbnailLayoutButton").Visibility=
+                workspace.ActualWidth>=670?Visibility.Visible:Visibility.Collapsed;
             Bind("HidePanel", () => TogglePanel());
             Bind("ShowPanel", () => TogglePanel());
             ConfigureCommands();
@@ -103,6 +109,27 @@ namespace FrameShelf {
             Bind("InfoReveal", () => { if (Current != null) RevealFile(Current); });
             Bind("ZoomIn", () => ZoomBy(1, 0, 0));
             Bind("ZoomOut", () => ZoomBy(-1, 0, 0));
+        }
+
+        internal static readonly string[] ThumbnailLayouts={"完整显示","竖幅优先","填满裁切"};
+        void SetThumbnailLayout(int value,bool persist=true) {
+            if(value<0 || value>2) value=0;
+            Tiles.SetThumbnailLayout(gallery,value);
+            var button=Find<Button>("ThumbnailLayoutButton");
+            button.ToolTip="缩略图构图 · "+ThumbnailLayouts[value]+"（可在外观设置中调整）";
+            AutomationProperties.SetName(button,"缩略图构图："+ThumbnailLayouts[value]);
+            if(persist) library.SetPref("thumbnailLayout",value.ToString());
+        }
+        void OpenThumbnailLayoutMenu() {
+            var button=Find<Button>("ThumbnailLayoutButton");
+            var menu=new ContextMenu {PlacementTarget=button,Placement=PlacementMode.Bottom};
+            for(int i=0;i<ThumbnailLayouts.Length;i++){
+                int value=i;
+                var item=new MenuItem {Header=ThumbnailLayouts[i],IsCheckable=true,IsChecked=Tiles.GetThumbnailLayout(gallery)==i};
+                item.Click+=(s,e)=>ReportErrors(()=>SetThumbnailLayout(value));
+                menu.Items.Add(item);
+            }
+            button.ContextMenu=menu;menu.IsOpen=true;
         }
 
         static void AddDensityChoices(ListBox list, bool showNames) {

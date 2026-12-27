@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:f="clr-namespace:FrameShelf;assembly=FrameShelf">
   <FontFamily x:Key="UiFont">Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI</FontFamily>
   <FontFamily x:Key="IconFont">Segoe MDL2 Assets</FontFamily>
 
@@ -94,6 +95,36 @@
     <Style.Triggers>
       <Trigger Property="Selector.IsSelected" Value="True">
         <Setter Property="Background" Value="{DynamicResource Tint}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+
+  <!-- Selected background is painted by one persistent sibling rail, not recreated per button. -->
+  <Style x:Key="SlidingNavigationButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="MinHeight" Value="39"/>
+    <Setter Property="Padding" Value="12,7"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid Background="Transparent">
+            <Border x:Name="Hover" Background="{DynamicResource Hover}" IsHitTestVisible="False" Opacity="0" CornerRadius="10"/>
+            <Border Padding="{TemplateBinding Padding}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="10" x:Name="Focus">
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="Opacity" Value=".36"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hover" Property="Opacity" Value=".58"/></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Focus" Property="Opacity" Value=".48"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+    <Style.Triggers>
+      <Trigger Property="Selector.IsSelected" Value="True">
         <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
       </Trigger>
     </Style.Triggers>
@@ -359,7 +390,7 @@
                                   ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
               </DockPanel>
             </Border>
-            <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+            <Popup x:Name="PART_Popup" AllowsTransparency="True" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" f:Motion.AnimatePopup="True"
                    HorizontalOffset="-5">
               <Border x:Name="OptionsSurface" Style="{StaticResource MenuMaterial}" MinWidth="{TemplateBinding ActualWidth}"
                       MaxHeight="{TemplateBinding MaxDropDownHeight}" Margin="5,4,5,6">
@@ -439,17 +470,16 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ListBoxItem">
-          <Border x:Name="Row" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
-            <Grid>
-              <Border x:Name="Mark" Visibility="Collapsed" Background="{DynamicResource Accent}" Width="3" Height="16" CornerRadius="2" HorizontalAlignment="Left" Margin="-9,0,0,0"/>
+          <Grid>
+            <Border x:Name="RowHover" Opacity="0" Background="{DynamicResource Hover}" CornerRadius="8" IsHitTestVisible="False"/>
+            <Border x:Name="Row" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
               <ContentPresenter VerticalAlignment="Center"/>
-            </Grid>
-          </Border>
+            </Border>
+          </Grid>
           <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RowHover" Property="Opacity" Value=".35"/></Trigger>
             <Trigger Property="IsSelected" Value="True">
-              <Setter TargetName="Row" Property="Background" Value="{DynamicResource Tint}"/>
-              <Setter TargetName="Mark" Property="Visibility" Value="Visible"/>
+              <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
               <Setter Property="FontWeight" Value="SemiBold"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
@@ -462,12 +492,27 @@
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
     <Setter Property="ItemContainerStyle" Value="{StaticResource NavigationRow}"/>
+    <Setter Property="f:Motion.SlidingSelection" Value="True"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ListBox">
+          <Grid ClipToBounds="True">
+            <Border x:Name="PART_VerticalMotion" IsHitTestVisible="False" Background="Transparent"/>
+            <Canvas x:Name="PART_MotionLayer" IsHitTestVisible="False" ClipToBounds="True"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ItemsPresenter/>
+            </ScrollViewer>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
   </Style>
   <Style x:Key="Segments" TargetType="ListBox">
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="Background" Value="{DynamicResource Well}"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="SelectionMode" Value="Single"/>
+    <Setter Property="f:Motion.SlidingSelection" Value="True"/>
     <Setter Property="KeyboardNavigation.TabNavigation" Value="Once"/>
     <Setter Property="ItemsPanel">
       <Setter.Value><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></Setter.Value>
@@ -476,7 +521,10 @@
       <Setter.Value>
         <ControlTemplate TargetType="ListBox">
           <Border Background="{TemplateBinding Background}" Padding="3" CornerRadius="9">
-            <ItemsPresenter/>
+            <Grid ClipToBounds="True">
+              <Canvas x:Name="PART_MotionLayer" IsHitTestVisible="False" ClipToBounds="True"/>
+              <ItemsPresenter/>
+            </Grid>
           </Border>
         </ControlTemplate>
       </Setter.Value>
@@ -492,17 +540,19 @@
           <Setter Property="Template">
             <Setter.Value>
               <ControlTemplate TargetType="ListBoxItem">
-                <Border x:Name="Segment" Background="Transparent" BorderThickness="1" BorderBrush="Transparent" CornerRadius="7" Padding="5,3">
-                  <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                </Border>
+                <Grid>
+                  <Border x:Name="SegmentHover" Background="{DynamicResource Hover}" Opacity="0" IsHitTestVisible="False" CornerRadius="7"/>
+                  <Border x:Name="Segment" Background="Transparent" BorderThickness="1" BorderBrush="Transparent" CornerRadius="7" Padding="5,3">
+                    <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                  </Border>
+                </Grid>
                 <ControlTemplate.Triggers>
                   <Trigger Property="IsMouseOver" Value="True">
-                    <Setter TargetName="Segment" Property="Background" Value="{DynamicResource Hover}"/>
+                    <Setter TargetName="SegmentHover" Property="Opacity" Value=".35"/>
                     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
                   </Trigger>
                   <Trigger Property="IsSelected" Value="True">
-                    <Setter TargetName="Segment" Property="Background" Value="{DynamicResource Surface}"/>
-                    <Setter TargetName="Segment" Property="BorderBrush" Value="{DynamicResource Edge}"/>
+
                     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
                     <Setter Property="FontWeight" Value="SemiBold"/>
                   </Trigger>

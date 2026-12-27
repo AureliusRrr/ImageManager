@@ -95,7 +95,7 @@
             </TextBlock.Style>
           </TextBlock>
 
-          <f:Thumb x:Name="Preview" Stretch="UniformToFill"/>
+          <f:Thumb x:Name="Preview" Stretch="Uniform"/>
           <Button x:Name="QuickHeart" Visibility="Hidden" HorizontalAlignment="Right" VerticalAlignment="Top"
                   Background="{DynamicResource Overlay}" Foreground="{DynamicResource OverlayInk}" ToolTip="加入收藏"
                   AutomationProperties.Name="加入收藏" Cursor="Hand" Focusable="False" Margin="8" Width="29" Height="29" MinHeight="0">
@@ -141,6 +141,9 @@
         </DockPanel>
       </Grid>
       <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding (f:Tiles.ThumbnailLayout), RelativeSource={RelativeSource AncestorType=ListBox}}" Value="2">
+          <Setter TargetName="Preview" Property="Stretch" Value="UniformToFill"/>
+        </DataTrigger>
         <DataTrigger Binding="{Binding DuplicateGroup}" Value="0"><Setter TargetName="GroupTag" Property="Visibility" Value="Collapsed"/></DataTrigger>
         <DataTrigger Binding="{Binding (f:Tiles.PhotosOnly), RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True">
           <Setter TargetName="Caption" Property="Visibility" Value="Collapsed"/>
@@ -191,7 +194,7 @@
     </Style>
     <DataTemplate x:Key="FilmCard">
       <f:PhotoSurface Background="{DynamicResource ViewerControl}" Width="78" Height="50" ToolTip="{Binding Name}">
-        <f:Thumb Stretch="UniformToFill"/>
+        <f:Thumb Stretch="Uniform"/>
       </f:PhotoSurface>
     </DataTemplate>
   </Grid.Resources>
@@ -199,7 +202,9 @@
   <Grid x:Name="LibraryPage">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
     <Border x:Name="Sidebar" Width="218" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,1,0" Padding="10,13,10,12">
-      <DockPanel>
+      <Grid ClipToBounds="True">
+        <Canvas x:Name="SidebarMotionLayer" IsHitTestVisible="False" ClipToBounds="True"/>
+        <DockPanel>
         <StackPanel DockPanel.Dock="Top">
           <DockPanel Margin="10,0,0,19">
             <Button x:Name="HidePanel" Style="{StaticResource PanelButton}" Content="收起侧栏" DockPanel.Dock="Right"
@@ -228,7 +233,8 @@
           <Button x:Name="SettingsButton" Style="{StaticResource NavigationButton}"/>
         </StackPanel>
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="AlbumNav"/></ScrollViewer>
-      </DockPanel>
+        </DockPanel>
+      </Grid>
     </Border>
     <Grid x:Name="Workspace" Grid.Column="1" Margin="26,18,10,8">
       <Grid.RowDefinitions>
@@ -292,7 +298,7 @@
       </Grid>
 
       <Grid Grid.Row="1" Margin="0,15,14,13">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <ComboBox x:Name="SortPhotos" BorderBrush="Transparent" Background="Transparent" Margin="-9,0,0,0"
                   ToolTip="排序方式" AutomationProperties.Name="排序方式">
           <ComboBox.Tag><PathGeometry Figures="M4,2 V16 M1,13 L4,16 L7,13 M9,4 H17 M9,8 H15 M9,12 H13"/></ComboBox.Tag>
@@ -313,7 +319,11 @@
           <ComboBoxItem Content="全部文件"/><ComboBoxItem Content="原图可用"/><ComboBoxItem Content="缺失原图"/>
           <ComboBoxItem Content="重复图片" ToolTip="在当前搜索结果中按文件内容分组，保留所有原图"/>
         </ComboBox>
-        <CheckBox x:Name="PhotosOnly" Grid.Column="3" Margin="0,0,9,0" Cursor="Hand" FocusVisualStyle="{x:Null}"
+        <Button x:Name="ThumbnailLayoutButton" Grid.Column="3" Style="{StaticResource QuietButton}" Width="34" MinWidth="34" Padding="0" Margin="0,0,5,0"
+                ToolTip="缩略图构图" AutomationProperties.Name="缩略图构图">
+          <Canvas Width="20" Height="20"><Path Style="{StaticResource Line}" Data="M5,2 H15 V18 H5 Z M7,4 H13 M7,16 H13 M5,10 H2 M15,10 H18"/></Canvas>
+        </Button>
+        <CheckBox x:Name="PhotosOnly" Grid.Column="4" Margin="0,0,9,0" Cursor="Hand" FocusVisualStyle="{x:Null}"
                   ToolTip="隐藏文件名和大小，专注浏览图片" AutomationProperties.Name="仅显示图片">
           <CheckBox.Template>
             <ControlTemplate TargetType="CheckBox">
@@ -334,7 +344,7 @@
             </ControlTemplate>
           </CheckBox.Template>
         </CheckBox>
-        <ListBox x:Name="Density" Grid.Column="4" Style="{StaticResource Segments}" AutomationProperties.Name="缩略图大小"/>
+        <ListBox x:Name="Density" Grid.Column="5" Style="{StaticResource Segments}" AutomationProperties.Name="缩略图大小"/>
       </Grid>
       <Border x:Name="DuplicateBar" Grid.Row="2" Margin="0,0,14,10" Visibility="Collapsed" CornerRadius="11"
               Background="{DynamicResource Well}" Padding="13,9,10,9">
