@@ -49,12 +49,30 @@ jobs:
           & $smoke $fixtures (Join-Path $PWD 'prototype\art') --measure-idle-scan
           exit $LASTEXITCODE
       - name: Measure actual WPF thumbnail viewport and scroll
-        if: github.head_ref == 'codex/frameshelf-thumbnail-viewport-bench' || github.ref_name == 'codex/frameshelf-thumbnail-viewport-bench'
+        if: github.head_ref == 'codex/frameshelf-thumbnail-viewport-bench' || github.ref_name == 'codex/frameshelf-thumbnail-viewport-bench' || github.head_ref == 'codex/frameshelf-adaptive-thumbnails' || github.ref_name == 'codex/frameshelf-adaptive-thumbnails'
         run: |
           $smoke = Join-Path $PWD 'out\smoke\FrameShelf.exe'
           $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
-          & $smoke $fixtures (Join-Path $PWD 'prototype\art') --measure-thumbnail-viewport
-          exit $LASTEXITCODE
+          if ($env:GITHUB_REF_NAME -eq 'codex/frameshelf-thumbnail-viewport-bench') {
+            & $smoke $fixtures (Join-Path $PWD 'prototype\art') --measure-thumbnail-viewport
+            exit $LASTEXITCODE
+          }
+          $base = Join-Path $env:RUNNER_TEMP 'frameshelf-thumb-baseline'
+          $baselineSha = '1eac099461356d52c5c370a3ace9e17147536cf0'
+          git fetch --depth 1 origin $baselineSha
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git archive -o "$base.zip" $baselineSha
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath "$base.zip" -DestinationPath $base
+          $baselineExe = & (Join-Path $base 'build.ps1') -SmokeTest
+          foreach($case in 'baseline','adaptive','adaptive','baseline') {
+            $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
+            Write-Output "THUMB comparison case=$case"
+            $env:FRAMESHELF_BENCH_REQUIRE_TIER = if ($case -eq 'adaptive') {'1'} else {'0'}
+            $exe = if ($case -eq 'adaptive') {$smoke} else {$baselineExe}
+            & $exe $fixtures (Join-Path $PWD 'prototype\art') --measure-thumbnail-viewport
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Upload tested Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

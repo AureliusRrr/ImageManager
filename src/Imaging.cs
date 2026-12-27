@@ -85,32 +85,48 @@ namespace FrameShelf {
             return rotated;
         }
 
-        static BitmapSource ReadCachedThumbnail(string path) {
-            try { return File.Exists(path) ? Decode(path, 320) : null; }
+        internal static int ThumbnailTier(double pixels) => pixels<=320 ? 320 : pixels<=448 ? 448 : 640;
+        static readonly int[] ThumbnailTiers={320,448,640};
+        static BitmapSource ReadCachedThumbnail(string path,int edge) {
+            try { return File.Exists(path) ? Decode(path, edge) : null; }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
             catch (NotSupportedException) { return null; }
             catch (FileFormatException) { return null; }
         }
 
-        static BitmapSource Thumbnail(Photo photo, string cacheRoot, CancellationToken token) {
-            if (photo.Id == null || string.IsNullOrEmpty(cacheRoot)) return Decode(photo.FilePath, 320);
+        static BitmapSource Thumbnail(Photo photo, string cacheRoot, CancellationToken token,int edge) {
+            if (photo.Id == null || string.IsNullOrEmpty(cacheRoot)) return Decode(photo.FilePath, edge);
 
             // A miss must not enumerate the entire thumbnail cache for a large library.
             string directory = Path.Combine(cacheRoot, photo.Id);
             string stamp = photo.Stamp.ToString(CultureInfo.InvariantCulture);
             string size = photo.Size.ToString(CultureInfo.InvariantCulture);
             string former = Path.Combine(directory, stamp + "-" + size + ".png");
-            string cache = IsJpeg(photo.FilePath) ? Path.Combine(directory, stamp + "-" + size + "-exif.png") : former;
-            var cached = ReadCachedThumbnail(cache);
-            if (cached != null) return cached;
-            // The legacy name does not include size. Use it only to preserve previews
-            // of missing originals; available originals upgrade once on demand.
-            if (photo.Missing) return ReadCachedThumbnail(former) ??
-                ReadCachedThumbnail(Path.Combine(cacheRoot, photo.Id + "-" + stamp + ".png"));
+            bool jpeg=IsJpeg(photo.FilePath);
+            string prefix=Path.Combine(directory,stamp+"-"+size+(jpeg?"-exif":""));
+            Func<int,string> variant=tier=>prefix+(tier==320?"":"-"+tier.ToString(CultureInfo.InvariantCulture))+".png";
+            string cache=variant(edge);
+            // Read an exact or higher tier; old 320px files remain compatible.
+            // A missing original may fall back to any available tier or legacy preview.
+            foreach(int tier in ThumbnailTiers) {
+                if(tier<edge) continue;
+                var cached=ReadCachedThumbnail(variant(tier),edge);
+                if(cached!=null)return cached;
+            }
+            if(photo.Missing) {
+                for(int i=ThumbnailTiers.Length-1;i>=0;i--) {
+                    int tier=ThumbnailTiers[i];
+                    if(tier>=edge)continue;
+                    var cached=ReadCachedThumbnail(variant(tier),edge);
+                    if(cached!=null)return cached;
+                }
+                return ReadCachedThumbnail(former,edge) ??
+                    ReadCachedThumbnail(Path.Combine(cacheRoot,photo.Id+"-"+stamp+".png"),edge);
+            }
 
             token.ThrowIfCancellationRequested();
-            BitmapSource decoded = Decode(photo.FilePath, 320);
+            BitmapSource decoded = Decode(photo.FilePath, edge);
             token.ThrowIfCancellationRequested();
             string temp = cache + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try {
@@ -133,7 +149,7 @@ namespace FrameShelf {
                         CultureInfo.InvariantCulture, out previousStamp) && previousStamp < photo.Stamp)
                         File.Delete(previous);
                 }
-                if (cache != former) File.Delete(former);
+                if (jpeg) File.Delete(former);
                 File.Delete(Path.Combine(cacheRoot, photo.Id + "-" + stamp + ".png"));
             } catch (IOException) { }
               catch (UnauthorizedAccessException) { }
@@ -145,9 +161,10 @@ namespace FrameShelf {
             return decoded;
         }
 
-        public static async Task<BitmapSource> LoadThumbnail(Photo photo, string cacheRoot, CancellationToken token) {
+        public static async Task<BitmapSource> LoadThumbnail(Photo photo, string cacheRoot, CancellationToken token,int edge=320) {
+            edge=ThumbnailTier(edge);
             await workers.WaitAsync(token).ConfigureAwait(false);
-            try { return await Task.Run(() => Thumbnail(photo, cacheRoot, token), token).ConfigureAwait(false); }
+            try { return await Task.Run(() => Thumbnail(photo, cacheRoot, token,edge), token).ConfigureAwait(false); }
             finally { workers.Release(); }
         }
     }
@@ -157,38 +174,82 @@ namespace FrameShelf {
             new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.Inherits));
 
         CancellationTokenSource loading;
+        int requestedEdge;
         public Thumb() {
-            Loaded += (s, e) => Load();
-            DataContextChanged += (s, e) => Load();
-            Unloaded += (s, e) => Stop();
+            Loaded += (s,e)=>LoadNewPhoto();
+            DataContextChanged += (s,e)=>LoadNewPhoto();
+            Unloaded += (s,e)=>Stop();
+            SizeChanged += (s,e)=>UpgradeIfNeeded();
         }
 
+        // A compact filmstrip stays on the 320px cache. A large/high-DPI card
+        // gets a bounded tier based on its physical drawing size, not its DIP name.
+        int DesiredEdge() {
+            var parent=VisualTreeHelper.GetParent(this) as FrameworkElement;
+            double w=parent?.ActualWidth??ActualWidth,h=parent?.ActualHeight??ActualHeight;
+            var dpi=VisualTreeHelper.GetDpi(this);
+            w*=dpi.DpiScaleX;h*=dpi.DpiScaleY;
+            double pixels=Math.Max(w,h);
+            if(Source is BitmapSource b && b.PixelWidth>0 && b.PixelHeight>0 && w>0 && h>0) {
+                // A crop draws beyond the card; full-image fit may draw less.
+                double factor=Stretch==Stretch.UniformToFill?Math.Max(w/b.PixelWidth,h/b.PixelHeight):
+                    Math.Min(w/b.PixelWidth,h/b.PixelHeight);
+                pixels=factor*Math.Max(b.PixelWidth,b.PixelHeight);
+            }
+            return Imaging.ThumbnailTier(pixels);
+        }
+        protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e) {
+            base.OnPropertyChanged(e);
+            if(e.Property==StretchProperty) UpgradeIfNeeded();
+        }
+        protected override void OnDpiChanged(DpiScale oldDpi,DpiScale newDpi) {
+            base.OnDpiChanged(oldDpi,newDpi);
+            UpgradeIfNeeded();
+        }
         void Stop() {
             loading?.Cancel();
-            loading = null;
-            Source = null;
+            loading=null;requestedEdge=0;
+            Source=null;
             ClearValue(ToolTipProperty);
         }
-
-        async void Load() {
+        void LoadNewPhoto() {
             Stop();
-            var photo = DataContext as Photo;
-            if (!IsLoaded || photo == null) return;
-            var cancel = new CancellationTokenSource();
-            loading = cancel;
+            if(IsLoaded && DataContext is Photo) Start(DesiredEdge());
+        }
+        void UpgradeIfNeeded() {
+            if(!IsLoaded || !(DataContext is Photo) || requestedEdge==0)return;
+            int edge=DesiredEdge();
+            if(edge>requestedEdge)Start(edge);
+        }
+        async void Start(int edge) {
+            var photo=DataContext as Photo;
+            if(photo==null)return;
+            loading?.Cancel();
+            var cancel=new CancellationTokenSource();
+            loading=cancel;requestedEdge=edge;
+            bool ready=false;
             try {
-                var cache = (ThumbnailCache)GetValue(ThumbnailCacheProperty);
-                var image = cache == null ? await Imaging.LoadThumbnail(photo, null, cancel.Token)
-                    : await cache.Load(photo, cancel.Token);
-                if (!cancel.IsCancellationRequested) Source = image;
-            } catch (OperationCanceledException) { }
-            catch (Exception) {
-                if (!cancel.IsCancellationRequested) ToolTip = "预览不可用 · " + photo.Name;
-            }
-            finally {
-                if (loading == cancel) loading = null;
+                var cache=(ThumbnailCache)GetValue(ThumbnailCacheProperty);
+                Func<int,Task<BitmapSource>> request=tier=>cache==null?Imaging.LoadThumbnail(photo,null,cancel.Token,tier):
+                    cache.Load(photo,cancel.Token,tier);
+                BitmapSource image;
+                try {image=await request(edge);}
+                catch(Exception) when(edge>320 && !cancel.IsCancellationRequested && Source==null) {
+                    // A disconnected/locked original may still have an older durable
+                    // preview. Don't turn an otherwise browseable card into a blank one.
+                    image=await request(320);
+                }
+                if(!cancel.IsCancellationRequested) {Source=image;ready=image!=null;ClearValue(ToolTipProperty);}
+            } catch(OperationCanceledException) { }
+            catch(Exception) {
+                if(!cancel.IsCancellationRequested && Source==null) ToolTip="预览不可用 · "+photo.Name;
+            } finally {
+                if(loading==cancel)loading=null;
                 cancel.Dispose();
             }
+            // The first decoded image supplies the aspect ratio for a crop. Upgrade
+            // without clearing the lower-resolution preview while the worker runs.
+            if(ready && ReferenceEquals(DataContext,photo))UpgradeIfNeeded();
         }
     }
 }

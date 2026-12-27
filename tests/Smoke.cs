@@ -65,6 +65,7 @@ namespace FrameShelf {
             CheckJpegOrientation(output);
             CheckThumbnailCache(output);
             CheckMemoryThumbnails(output).GetAwaiter().GetResult();
+            CheckAdaptiveThumbnails(output).GetAwaiter().GetResult();
             CheckFavoritePreservesWorkflow(output);
             CheckImageEditCopy(output);
             CheckFavoriteUndo(output, fixtures);
@@ -755,6 +756,9 @@ namespace FrameShelf {
                             window.UpdateLayout();
                             await WaitFor(()=>VisibleThumbs(panel).Count>0 && VisibleThumbs(panel).All(t=>t.Source!=null),
                                 "visible images settle in composition "+mode,400);
+                            if(Environment.GetEnvironmentVariable("FRAMESHELF_BENCH_REQUIRE_TIER")=="1")
+                                await WaitFor(()=>VisibleThumbs(panel).All(t=>ThumbnailAdequate(t,panel,dpi)),
+                                    "adaptive source pixels cover actual drawing size",400);
                             await Task.Delay(300);
                             var loaded=VisibleThumbs(panel);
                             foreach(var t in loaded.Take(2)) {
@@ -813,6 +817,13 @@ namespace FrameShelf {
                 return app.Run();
             }
         }
+        static bool ThumbnailAdequate(Thumb thumb,Tiles panel,DpiScale dpi) {
+            if(!(thumb.Source is BitmapSource b))return false;
+            var rect=thumb.TransformToAncestor(panel).TransformBounds(VisualTreeHelper.GetContentBounds(thumb));
+            return Math.Max(b.PixelWidth,b.PixelHeight)>=640 ||
+                (rect.Width*dpi.DpiScaleX<=b.PixelWidth+2 && rect.Height*dpi.DpiScaleY<=b.PixelHeight+2);
+        }
+
         static List<Thumb> VisibleThumbs(Tiles panel) {
             var result=new List<Thumb>();
             if(panel==null)return result;
@@ -883,6 +894,45 @@ namespace FrameShelf {
             var small = new ThumbnailCache(root, 1);
             Assert(!ReferenceEquals(await small.Load(photos[0], token), await small.Load(photos[0], token)),
                 "oversized thumbnails bypass the memory cache");
+        }
+
+        static async Task CheckAdaptiveThumbnails(string output) {
+            string source=Path.Combine(output,"portrait.png");
+            byte[] hash=Sha256(source);
+            string root=Path.Combine(output,"adaptive-thumbnails");
+            var photo=Photo.Temporary(source);
+            photo.Id=Guid.NewGuid().ToString("N");
+            var token=System.Threading.CancellationToken.None;
+            var cache=new ThumbnailCache(root);
+            Assert(Imaging.ThumbnailTier(320)==320 && Imaging.ThumbnailTier(321)==448 &&
+                Imaging.ThumbnailTier(448)==448 && Imaging.ThumbnailTier(449)==640 &&
+                Imaging.ThumbnailTier(1500)==640,"thumbnail tiers are bounded");
+            var low=await cache.Load(photo,token,320);
+            var medium=await cache.Load(photo,token,448);
+            var high=await cache.Load(photo,token,640);
+            Assert(low.PixelHeight==320 && medium.PixelHeight==448 && high.PixelHeight==640,
+                "larger cards receive more decoded source pixels");
+            Assert(ReferenceEquals(high,await cache.Load(photo,token,320)),
+                "a high-tier memory preview satisfies a smaller card without decoding");
+            string directory=Path.Combine(root,photo.Id);
+            Assert(Directory.GetFiles(directory,"*.png").Length==3,"tiers preserve the old 320px cache");
+            var fresh=new ThumbnailCache(root);
+            Assert((await fresh.Load(photo,token,448)).PixelHeight==448,"higher tiers are durable after reopening");
+            photo.Missing=true;
+            using(File.Open(source,FileMode.Open,FileAccess.Write,FileShare.None)) {
+                Assert((await fresh.Load(photo,token,640)).PixelHeight==640,"offline preview works from the high tier");
+                foreach(var path in Directory.GetFiles(directory,"*-640.png"))File.Delete(path);
+                Assert((await fresh.Load(photo,token,640)).PixelHeight==448,
+                    "offline card falls back to an available lower tier");
+            }
+            photo.Missing=false;
+            photo.Stamp++;
+            Assert((await cache.Load(photo,token,448)).PixelHeight==448 &&
+                Directory.GetFiles(directory,"*.png").Length==1,"new metadata invalidates all previous disk tiers");
+            bool canceled=false;
+            try {await fresh.Load(photo,new System.Threading.CancellationToken(true),640);}
+            catch(OperationCanceledException){canceled=true;}
+            Assert(canceled && hash.SequenceEqual(Sha256(source)),"tier cancellation and durable cache never modify source bytes");
         }
 
         static void CheckThumbnailCache(string output) {
