@@ -27,6 +27,9 @@ namespace FrameShelf {
             return false;
         }
 
+        int sidebarMode = 1;
+        bool narrowSidebar;
+        readonly Dictionary<string, Button> albumButtons = new Dictionary<string, Button>();
         void ConfigureWorkspace() {
             using (var source = typeof(MainWindow).Assembly.GetManifestResourceStream("FrameShelf.ico")) {
                 var icon = new System.Windows.Media.Imaging.IconBitmapDecoder(source,
@@ -43,7 +46,10 @@ namespace FrameShelf {
             Theme.Nav(Find<Button>("LibrarySources"), Theme.Folder, "扫描目录", false);
             Theme.Nav(Find<Button>("SettingsButton"), Theme.Gear, "图库设置", false);
             Bind("LibrarySources", () => OpenSettingsAt(1));
-            SetPanelVisible(library.Pref("showSidebar", "1") != "0");
+            int mode;
+            if(!int.TryParse(library.Pref("showSidebar","1"),out mode) || mode<0 || mode>2) mode=1;
+            SetPanelMode(mode,false);
+            Bind("AlbumFlyout", OpenAlbumFlyout);
             int thumbnailMode;
             if (!int.TryParse(library.Pref("thumbnailLayout","0"),out thumbnailMode) || thumbnailMode<0 || thumbnailMode>2) thumbnailMode=0;
             SetThumbnailLayout(thumbnailMode,false);
@@ -51,6 +57,9 @@ namespace FrameShelf {
             workspace.SizeChanged += (s,e)=> Find<Button>("ThumbnailLayoutButton").Visibility=
                 workspace.ActualWidth>=670?Visibility.Visible:Visibility.Collapsed;
             Bind("HidePanel", () => TogglePanel());
+            var sidebarMenu=new ContextMenu();
+            AddMenuItem(sidebarMenu,"完全隐藏侧栏",()=>{ SetPanelMode(0);library.SetPref("showSidebar","0");Find<Button>("ShowPanel").Focus(); });
+            Find<Button>("HidePanel").ContextMenu=sidebarMenu;
             Bind("ShowPanel", () => TogglePanel());
             ConfigureCommands();
             ConfigureFavoriteNotice();
@@ -62,11 +71,12 @@ namespace FrameShelf {
                 var commands = Find<Button>("QuickActions");
                 Theme.Nav(commands, CommandIcon, "快捷操作", false, narrow ? null : "Ctrl+K");
                 commands.ToolTip = "快捷操作 (Ctrl+K)";
-                sidebar.Width = narrow ? 168 : 218;
+                narrowSidebar = narrow;
+                if(sidebarMode==1) sidebar.Width = narrow ? 184 : 246;
                 var open = Find<Button>("BrowseFile");
                 Theme.Nav(open, Theme.Photo, "打开图片", false, narrow ? null : "Ctrl+O");
                 open.ToolTip = "打开图片 (Ctrl+O)";
-                Find<TextBlock>("Wordmark").Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+                ApplySidebarMode();
                 workspace.Margin = narrow ? new Thickness(16,12,5,6) : new Thickness(26,18,10,8);
             };
             bar.SizeChanged += (s,e) => ArrangeHeading();
@@ -168,16 +178,85 @@ namespace FrameShelf {
             Find<StackPanel>("PageHeading").Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         }
 
-        void SetPanelVisible(bool visible) {
-            Find<Border>("Sidebar").Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-            Find<Button>("ShowPanel").Visibility = visible ? Visibility.Collapsed : Visibility.Visible;
+        void ApplySidebarMode() {
+            bool compact=sidebarMode==2;
+            foreach(string name in new[]{"BrowseFile","QuickActions","RecentButton","FavoritesButton","LibrarySources","SettingsButton","AlbumFlyout"})
+                Theme.SetNavCompact(Find<Button>(name),compact);
+            foreach(string name in new[]{"BrandLockup","LibraryHeading","ActionsHeading","AlbumHeading","AlbumScroll"})
+                Find<FrameworkElement>(name).Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+            var hide=Find<Button>("HidePanel");
+            Grid.SetColumn(hide,compact?0:1);
+            Grid.SetColumnSpan(hide,compact?2:1);
+            hide.HorizontalAlignment=compact?HorizontalAlignment.Center:HorizontalAlignment.Right;
+            hide.ToolTip=compact?"展开侧栏 (Ctrl+B)":"折叠侧栏 (Ctrl+B)";
+            AutomationProperties.SetName(hide,compact?"展开侧栏":"折叠侧栏");
+            Find<Button>("AlbumFlyout").Visibility=compact?Visibility.Visible:Visibility.Collapsed;
+            Find<TextBlock>("Wordmark").Visibility=Visibility.Visible;
+            SelectSidebarRail();
         }
-
+        void SelectSidebarRail() {
+            Button target=page==Recent?Find<Button>("RecentButton"):page==Favorites?Find<Button>("FavoritesButton"):null;
+            bool album=target==null;
+            var flyout=Find<Button>("AlbumFlyout");
+            Theme.Nav(flyout,Theme.Album,"收藏夹",sidebarMode==2 && album,slide:true);
+            Theme.SetNavCompact(flyout,sidebarMode==2);
+            if(album && sidebarMode==2) target=flyout;
+            else if(album) albumButtons.TryGetValue(page,out target);
+            sidebarRail?.Select(page,target);
+        }
+        void ReconcileAlbums(List<string[]> albums) {
+            var ids=new HashSet<string>(albums.Select(a=>a[0]));
+            foreach(var id in albumButtons.Keys.Where(x=>!ids.Contains(x)).ToArray()) {
+                albumNav.Children.Remove(albumButtons[id]); albumButtons.Remove(id);
+            }
+            for(int i=0;i<albums.Count;i++) {
+                var a=albums[i]; Button button;
+                if(!albumButtons.TryGetValue(a[0],out button)) {
+                    button=new Button {Margin=new Thickness(0,0,0,3)}; albumButtons[a[0]]=button;
+                    button.Click+=(s,e)=>ReportErrors(()=>Navigate(((string[])button.Tag)[0]));
+                    button.ContextMenu=new ContextMenu();
+                    AddMenuItem(button.ContextMenu,"重命名…",()=>EditAlbum((string[])button.Tag));
+                    AddMenuItem(button.ContextMenu,"删除收藏夹…",()=>DeleteAlbum((string[])button.Tag));
+                }
+                button.Tag=a;
+                Theme.Nav(button,Theme.Album,a[1],page==a[0],a[2],slide:true);
+                int old=albumNav.Children.IndexOf(button);
+                if(old!=i) { if(old>=0)albumNav.Children.RemoveAt(old);albumNav.Children.Insert(i,button); }
+                if(old<0 && page!=a[0]) Motion.Fade(button,.82,180);
+            }
+            ApplySidebarMode();
+        }
+        void OpenAlbumFlyout() {
+            var button=Find<Button>("AlbumFlyout");
+            var menu=new ContextMenu {PlacementTarget=button,Placement=PlacementMode.Right};
+            foreach(var a in library.Albums()) {
+                var item=new MenuItem { Header=a[1]+" · "+a[2],IsCheckable=true,IsChecked=page==a[0] };
+                item.Click+=(s,e)=>ReportErrors(()=>Navigate(a[0]));menu.Items.Add(item);
+            }
+            if(menu.Items.Count>0) menu.Items.Add(new Separator());
+            AddMenuItem(menu,"新建收藏夹…",()=>CreateAlbum());
+            button.ContextMenu=menu;menu.IsOpen=true;
+        }
+        void SetPanelMode(int mode,bool animate=true) {
+            var sidebar=Find<Border>("Sidebar"); var workspace=Find<Grid>("Workspace");
+            double oldWidth=sidebar.Visibility==Visibility.Visible?sidebar.Width:0;
+            sidebarMode=mode;
+            double width=mode==0?0:mode==2?64:narrowSidebar?184:246;
+            sidebar.Width=width;
+            sidebar.Padding=mode==2?new Thickness(7,15,7,13):new Thickness(11,15,11,13);
+            sidebar.Visibility=mode==0?Visibility.Collapsed:Visibility.Visible;
+            Find<Button>("ShowPanel").Visibility=mode==0?Visibility.Visible:Visibility.Collapsed;
+            ApplySidebarMode();
+            if(animate) {
+                Motion.Reposition(workspace,oldWidth-width);
+                if(mode!=0) Motion.Fade(Find<StackPanel>("SidebarTop"),.87,180);
+            }
+        }
         void TogglePanel() {
-            bool show = Find<Border>("Sidebar").Visibility != Visibility.Visible;
-            SetPanelVisible(show);
-            Find<Button>(show ? "HidePanel" : "ShowPanel").Focus();
-            library.SetPref("showSidebar", show ? "1" : "0");
+            int mode=sidebarMode==1?2:1;
+            SetPanelMode(mode);
+            Find<Button>("HidePanel").Focus();
+            library.SetPref("showSidebar",mode.ToString());
         }
     }
 }

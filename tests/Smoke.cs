@@ -1442,6 +1442,9 @@ namespace FrameShelf {
             var railLayer=(Canvas)shell.FindName("SidebarMotionLayer");
             await WaitFor(()=>railLayer.Children.OfType<Border>().Any(x=>x.IsVisible),"sidebar selection uses persistent indicator");
             var sidebarIndicator=railLayer.Children.OfType<Border>().Single();
+            var recentContent=((Button)shell.FindName("RecentButton")).Content;
+            var albumPanel=(StackPanel)shell.FindName("AlbumNav");
+            var albumNode=albumPanel.Children.OfType<Button>().First();
             Click((Button)shell.FindName("FavoritesButton"));
             await WaitFor(()=>title.Text=="我的收藏","switching section changes content immediately");
             Click((Button)shell.FindName("RecentButton"));
@@ -1450,6 +1453,7 @@ namespace FrameShelf {
                 ((Button)shell.FindName("RecentButton")).TransformToVisual(railLayer).Transform(new Point()).Y)<.6,
                 "sidebar rail settles on current section");
             Assert(ReferenceEquals(sidebarIndicator,railLayer.Children.OfType<Border>().Single()),"sidebar rail is not recreated on navigation");
+            Assert(ReferenceEquals(recentContent,((Button)shell.FindName("RecentButton")).Content) && albumPanel.Children.Contains(albumNode),"navigation and album controls persist across gallery changes");
             var portrait=gallery.Items.Cast<Photo>().FirstOrDefault(x=>x.Name=="lossless-alpha.webp");
             if(portrait!=null){
                 gallery.ScrollIntoView(portrait);
@@ -2012,11 +2016,49 @@ namespace FrameShelf {
                 "photos-only view reclaims caption height");
             double width = bar.ActualWidth;
             Click((Button)shell.FindName("HidePanel"));
-            await WaitFor(() => !sidebar.IsVisible && bar.ActualWidth > width && library.Pref("showSidebar") == "0",
-                "collapsing the sidebar expands the workspace and persists");
+            await WaitFor(() => sidebar.IsVisible && sidebar.ActualWidth < 70 && bar.ActualWidth > width && library.Pref("showSidebar") == "2" &&
+                ((Button)shell.FindName("AlbumFlyout")).IsVisible,
+                "collapsing the sidebar retains an icon rail, expands the workspace and persists");
+            Assert(!((FrameworkElement)shell.FindName("AlbumHeading")).IsVisible && ((Button)shell.FindName("RecentButton")).IsVisible,
+                "compact sidebar retains navigation and groups albums into a flyout");
+            var flyout=(Button)shell.FindName("AlbumFlyout");
+            Click(flyout);
+            await WaitFor(()=>flyout.ContextMenu?.IsOpen==true,"compact rail offers a collection flyout");
+            Assert(flyout.ContextMenu.Items.OfType<MenuItem>().Any(x=>x.Header.ToString().Contains("绘画参考")),"collection flyout preserves album names");
+            await CaptureSurface(flyout.ContextMenu,"sidebar-album-menu");
+            flyout.ContextMenu.IsOpen=false;
             await Capture(window, "gallery-photos-only");
-            Click((Button)shell.FindName("ShowPanel"));
-            await WaitFor(() => sidebar.IsVisible && library.Pref("showSidebar") == "1", "sidebar can be restored");
+            await Capture(window,"sidebar-compact");
+            Click((Button)shell.FindName("HidePanel"));
+            await WaitFor(() => sidebar.IsVisible && sidebar.ActualWidth > 175 && library.Pref("showSidebar") == "1", "sidebar can be restored");
+            // Run actual composition clocks on the same app, including reversal.
+            var realSystem=Motion.SystemAnimationPreference;var realMotion=Motion.UserEnabled;
+            var workspace=(Grid)shell.FindName("Workspace");
+            int renders=0,widthChanges=0;
+            EventHandler rendered=(s,e)=>renders++;
+            SizeChangedEventHandler changed=(s,e)=>{if(e.WidthChanged)widthChanges++;};
+            try {
+                Motion.SystemAnimationPreference=()=>true;Motion.UserEnabled=true;
+                CompositionTarget.Rendering+=rendered;workspace.SizeChanged+=changed;
+                Click((Button)shell.FindName("HidePanel"));
+                await WaitFor(()=>library.Pref("showSidebar")=="2" && workspace.RenderTransform is TranslateTransform t && t.HasAnimatedProperties,
+                    "sidebar collapse runs a real render-transform clock");
+                Click((Button)shell.FindName("HidePanel"));
+                await WaitFor(()=>library.Pref("showSidebar")=="1" && workspace.RenderTransform is TranslateTransform t && Math.Abs(t.X)<.5,
+                    "rapid expand while collapsing reaches the newest layout");
+                Assert(widthChanges<=2,"sidebar motion changes virtualized gallery layout at most once per toggle");
+                Console.WriteLine("Sidebar composition sample: renders="+renders+" layout-width-changes="+widthChanges);
+                var hover=new Border {Opacity=0};
+                var rail=(Canvas)shell.FindName("SidebarMotionLayer");rail.Children.Add(hover);
+                try {
+                    Motion.SetOpacityTarget(hover,1);
+                    Motion.SetOpacityTarget(hover,.35);
+                    await WaitFor(()=>Math.Abs(hover.Opacity-.35)<.02,"hover interruption finishes on the latest opacity");
+                    Motion.SystemAnimationPreference=()=>false;
+                    Motion.SetOpacityTarget(hover,0);
+                    Assert(hover.Opacity==0 && !hover.HasAnimatedProperties,"reduced motion snaps interactive highlight");
+                } finally {rail.Children.Remove(hover);}
+            } finally {CompositionTarget.Rendering-=rendered;workspace.SizeChanged-=changed;Motion.SystemAnimationPreference=realSystem;Motion.UserEnabled=realMotion;}
             photosOnly.IsChecked = false;
             await WaitFor(() => library.Pref("photosOnly") == "0" && panel.ExtentHeight == captionsHeight,
                 "returning to caption mode restores the original row height");

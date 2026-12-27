@@ -75,7 +75,9 @@ namespace FrameShelf {
             lastFavorite = change;
             Find<TextBlock>("FavoriteMessage").Text = message;
             Find<Button>("UndoFavorite").Visibility = change == null ? Visibility.Collapsed : Visibility.Visible;
-            Find<Border>("FavoriteNotice").Visibility = Visibility.Visible;
+            var notice=Find<Border>("FavoriteNotice");
+            notice.Visibility = Visibility.Visible;
+            Motion.Present(notice,7);
             favoriteTimeout.Stop();
             favoriteTimeout.Start();
         }

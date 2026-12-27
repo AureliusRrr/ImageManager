@@ -26,17 +26,18 @@
               <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
             </Border>
+            <Border x:Name="SoftHover" Background="{DynamicResource Accent}" IsHitTestVisible="False" Opacity="0" CornerRadius="10"/>
             <Border x:Name="FocusRing" IsHitTestVisible="False" BorderThickness="2" CornerRadius="10"/>
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Chrome" Property="Background" Value="{DynamicResource Hover}"/>
+              <Setter TargetName="SoftHover" Property="f:Motion.OpacityTarget" Value=".075"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="FocusRing" Property="BorderBrush" Value="{DynamicResource Focus}"/>
             </Trigger>
             <Trigger Property="IsPressed" Value="True">
-              <Setter TargetName="Chrome" Property="Opacity" Value="0.76"/>
+              <Setter TargetName="SoftHover" Property="f:Motion.OpacityTarget" Value=".16"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
               <Setter TargetName="Chrome" Property="Opacity" Value="0.48"/>
@@ -115,8 +116,8 @@
             </Border>
           </Grid>
           <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="Opacity" Value=".36"/></Trigger>
-            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hover" Property="Opacity" Value=".58"/></Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="f:Motion.OpacityTarget" Value=".36"/></Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hover" Property="f:Motion.OpacityTarget" Value=".58"/></Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="BorderBrush" Value="{DynamicResource Focus}"/></Trigger>
             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Focus" Property="Opacity" Value=".48"/></Trigger>
           </ControlTemplate.Triggers>
@@ -249,6 +250,7 @@
       <Setter.Value>
         <ControlTemplate TargetType="MenuItem">
           <Grid>
+            <Border x:Name="MenuHover" CornerRadius="6" Background="{DynamicResource MenuHighlight}" Opacity="0" IsHitTestVisible="False"/>
             <Border x:Name="MenuRow" Background="Transparent" CornerRadius="6" Padding="9,4" MinHeight="30"
                     SnapsToDevicePixels="True">
               <Grid>
@@ -275,7 +277,7 @@
             <Popup x:Name="PART_Popup" Placement="Right" PlacementTarget="{Binding ElementName=MenuRow}"
                    Focusable="False" AllowsTransparency="True" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
                    HorizontalOffset="-5" VerticalOffset="-10"
-                   PopupAnimation="{DynamicResource {x:Static SystemParameters.MenuPopupAnimationKey}}">
+                   PopupAnimation="None" f:Motion.AnimatePopup="True">
               <Border x:Name="SubmenuSurface" Style="{StaticResource MenuMaterial}" Margin="5" MinWidth="172">
                 <ScrollViewer Focusable="False" CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <ItemsPresenter x:Name="ItemsPresenter" Grid.IsSharedSizeScope="True"
@@ -299,22 +301,22 @@
             <Trigger Property="InputGestureText" Value=""><Setter TargetName="Gesture" Property="Visibility" Value="Collapsed"/></Trigger>
             <Trigger Property="HasItems" Value="True"><Setter TargetName="Arrow" Property="Visibility" Value="Visible"/></Trigger>
             <Trigger Property="IsHighlighted" Value="True">
-              <Setter TargetName="MenuRow" Property="Background" Value="{DynamicResource MenuHighlight}"/>
+              <Setter TargetName="MenuHover" Property="f:Motion.OpacityTarget" Value="1"/>
               <Setter TargetName="Gesture" Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
               <Setter Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="MenuRow" Property="Background" Value="{DynamicResource MenuHighlight}"/>
+              <Setter TargetName="MenuHover" Property="f:Motion.OpacityTarget" Value="1"/>
               <Setter TargetName="Gesture" Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
               <Setter Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
             </Trigger>
             <Trigger Property="IsSubmenuOpen" Value="True">
-              <Setter TargetName="MenuRow" Property="Background" Value="{DynamicResource MenuHighlight}"/>
+              <Setter TargetName="MenuHover" Property="f:Motion.OpacityTarget" Value="1"/>
               <Setter TargetName="Gesture" Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
               <Setter Property="Foreground" Value="{DynamicResource MenuHighlightInk}"/>
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
-              <Setter TargetName="MenuRow" Property="Background" Value="Transparent"/>
+              <Setter TargetName="MenuHover" Property="f:Motion.OpacityTarget" Value="0"/>
               <Setter TargetName="Gesture" Property="Foreground" Value="{DynamicResource MenuDisabled}"/>
               <Setter Property="Foreground" Value="{DynamicResource MenuDisabled}"/>
             </Trigger>
@@ -509,7 +511,7 @@
             </Border>
           </Grid>
           <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RowHover" Property="Opacity" Value=".35"/></Trigger>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RowHover" Property="f:Motion.OpacityTarget" Value=".35"/></Trigger>
             <Trigger Property="IsSelected" Value="True">
               <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
               <Setter Property="FontWeight" Value="SemiBold"/>
@@ -580,7 +582,7 @@
                 </Grid>
                 <ControlTemplate.Triggers>
                   <Trigger Property="IsMouseOver" Value="True">
-                    <Setter TargetName="SegmentHover" Property="Opacity" Value=".35"/>
+                    <Setter TargetName="SegmentHover" Property="f:Motion.OpacityTarget" Value=".35"/>
                     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
                   </Trigger>
                   <Trigger Property="IsSelected" Value="True">

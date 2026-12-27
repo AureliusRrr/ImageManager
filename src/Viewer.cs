@@ -62,7 +62,9 @@ namespace FrameShelf {
 
         void SetImageInfo(bool visible) {
             var panel = Find<Border>("InfoPanel");
+            bool changed=panel.Visibility != (visible?Visibility.Visible:Visibility.Collapsed);
             panel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if(changed && visible) Motion.Present(panel,5);
             var toggle = Find<Button>("ImageInfo");
             toggle.SetResourceReference(BackgroundProperty, visible ? "ViewerTint" : "ViewerControl");
             toggle.ToolTip = visible ? "关闭信息栏 (I)" : "图片信息 (I)";
