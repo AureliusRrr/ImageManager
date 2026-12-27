@@ -922,6 +922,22 @@ namespace FrameShelf {
             var theme=Logical<ListBox>(body).Single(x => x.Name == "AppearanceTheme");
             var density=Logical<ListBox>(body).Single(x => x.Name == "AppearanceDensity");
             var film=Logical<CheckBox>(body).Single(x => x.Name == "AppearanceFilm");
+            var thumbnailLayout=Logical<ListBox>(body).Single(x => x.Name=="AppearanceThumbnailLayout");
+            var animation=Logical<CheckBox>(body).Single(x => x.Name=="AppearanceMotion");
+            Assert(thumbnailLayout.SelectedIndex==0 && Tiles.GetThumbnailLayout((ListBox)((Grid)owner.Content).FindName("Gallery"))==0,
+                "full uncropped thumbnail layout is the default");
+            thumbnailLayout.SelectedIndex=1;
+            Assert(library.Pref("thumbnailLayout")=="1" && Tiles.GetThumbnailLayout((ListBox)((Grid)owner.Content).FindName("Gallery"))==1,
+                "portrait-priority layout is applied and saved");
+            thumbnailLayout.SelectedIndex=2;
+            Assert(library.Pref("thumbnailLayout")=="2", "explicit crop preference remains available");
+            thumbnailLayout.SelectedIndex=0;
+            var motionSwitch=(IToggleProvider)new CheckBoxAutomationPeer(animation).GetPattern(PatternInterface.Toggle);
+            if(animation.IsChecked==true) motionSwitch.Toggle();
+            Assert(!Motion.UserEnabled && library.Pref("uiMotion")=="0","disabling animation applies immediately");
+            motionSwitch.Toggle();
+            Assert(Motion.UserEnabled && library.Pref("uiMotion")=="1","animation preference re-enables and persists");
+
             theme.SelectedIndex=2;
             Assert(Theme.Dark && library.Pref("appearanceTheme")=="dark","dark theme applies immediately and is saved");
             await Capture(owner, "settings-dark");
@@ -1321,12 +1337,14 @@ namespace FrameShelf {
             order.SelectedIndex = (int)GallerySort.Name;
             await WaitFor(() => gallery.Items.Cast<Photo>().Take(firstGroup.Length).Select(p => p.Id).SequenceEqual(firstGroup),
                 "name sorting keeps duplicate groups together in logical order");
+            // The viewer owns a snapshot of the result. A background comparison may
+            // temporarily clear the hidden gallery while the viewer remains open.
+            var lastCopy = (Photo)gallery.Items[gallery.Items.Count - 1];
             gallery.SelectedIndex = 0;
             Press(gallery, Key.Enter);
             var duplicateImage = (Image)shell.FindName("FullImage");
             await WaitFor(() => duplicateImage.Source != null, "duplicate opens in viewer");
             Press(gallery, Key.End);
-            var lastCopy = (Photo)gallery.Items[gallery.Items.Count - 1];
             await WaitFor(() => duplicateImage.Source != null && ((TextBlock)shell.FindName("ImageName")).Text == lastCopy.Name,
                 "duplicate viewer follows grouped order");
             string temporaryAlbum = library.AddAlbum("触发图库更新");
@@ -1337,8 +1355,21 @@ namespace FrameShelf {
                 "after a duplicate rescan the last viewed copy is selected and visible");
             order.SelectedIndex = (int)GallerySort.Newest;
             search.Text = "name:sample ext:png";
-            await WaitFor(() => ((TextBlock)shell.FindName("EmptyTitle")).Text == "未找到重复图片",
-                "unique file shows a dedicated empty result");
+            try {
+                await WaitFor(() => gallery.Items.Count == 0 && ((TextBlock)shell.FindName("EmptyTitle")).Text == "未找到重复图片",
+                    "unique file shows a dedicated empty result", attempts: 400);
+            } catch {
+                Console.WriteLine("Duplicate diagnostic: search=" + search.Text + "; state=" + state.SelectedIndex +
+                    "; sort=" + order.SelectedIndex + "; items=" + gallery.Items.Count + "; title=" +
+                    ((TextBlock)shell.FindName("EmptyTitle")).Text + "; hint=" + ((TextBlock)shell.FindName("EmptyHint")).Text +
+                    "; status=" + ((TextBlock)shell.FindName("Status")).Text + "; viewer=" + ((Grid)shell.FindName("ViewerPage")).IsVisible);
+                Console.WriteLine("Duplicate diagnostic: " + string.Join(" | ", gallery.Items.Cast<Photo>().Take(12).Select(p=>p.Name)));
+                foreach (string field in new [] { "pendingSearch", "duplicateRequest", "duplicates", "duplicateQueryPage", "duplicateQueryText", "displayedRevision", "position" }) {
+                    var value = typeof(MainWindow).GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(w);
+                    Console.WriteLine(field + "=" + Convert.ToString(value));
+                }
+                throw;
+            }
             Click((Button)shell.FindName("ResetFilters"));
             await WaitFor(() => gallery.Items.Count == total && gallery.Items.Cast<Photo>().All(p => p.DuplicateGroup == 0),
                 "clearing duplicates restores the full gallery and its original labels");
@@ -1364,6 +1395,83 @@ namespace FrameShelf {
             Click((Button)shell.FindName("ClearSearch"));
             await WaitFor(() => gallery.Items.Count == total, "clearing search restores the view");
             var density = (ListBox)shell.FindName("Density");
+            var motionLayer = (Canvas)density.Template.FindName("PART_MotionLayer",density);
+            await WaitFor(()=>motionLayer.Children.OfType<Border>().Any(x=>x.IsVisible),"density has a persistent sliding indicator");
+            var indicator=motionLayer.Children.OfType<Border>().Single();
+            density.SelectedIndex=0;
+            density.SelectedIndex=2;
+            density.SelectedIndex=1;
+            await WaitFor(()=>{
+                var item=density.ItemContainerGenerator.ContainerFromIndex(1) as FrameworkElement;
+                if(item==null) return false;
+                return Math.Abs(indicator.TransformToVisual(motionLayer).Transform(new Point()).X -
+                    item.TransformToVisual(motionLayer).Transform(new Point()).X)<.6;
+            },"rapid segmented changes settle exactly on the latest selection");
+            Assert(ReferenceEquals(indicator,motionLayer.Children.OfType<Border>().Single()),"segmented selection reuses a single indicator");
+            var priorMotion=Motion.UserEnabled;
+            var actualSystem=Motion.SystemAnimationPreference;
+            try {
+                // The CI desktop reports reduced motion by default. Exercise both preference
+                // branches on exactly the same live WPF controls, without changing OS settings.
+                Motion.SystemAnimationPreference=()=>true;
+                Motion.UserEnabled=true;
+                Assert(Motion.Enabled,"simulated animation-enabled system preference is honored");
+                density.SelectedIndex=2;
+                await WaitFor(()=>((TranslateTransform)indicator.RenderTransform).HasAnimatedProperties,
+                    "a real WPF animation clock is applied to the persistent indicator");
+                density.SelectedIndex=0;
+                density.SelectedIndex=1;
+                await WaitFor(()=>{
+                    var item=density.ItemContainerGenerator.ContainerFromIndex(1) as FrameworkElement;
+                    return item!=null && Math.Abs(indicator.TransformToVisual(motionLayer).Transform(new Point()).X -
+                        item.TransformToVisual(motionLayer).Transform(new Point()).X)<.6;
+                },"animated rapid reversal settles on the last-selected segment");
+                var transform=new TranslateTransform();
+                Motion.Move(transform,TranslateTransform.XProperty,100,true);
+                Assert(transform.HasAnimatedProperties,"motion installs an actual animation clock");
+                Motion.Move(transform,TranslateTransform.XProperty,20,true);
+                await WaitFor(()=>Math.Abs(transform.X-20)<.1,"interrupted slide settles to exact destination");
+                Motion.SystemAnimationPreference=()=>false;
+                Motion.Move(transform,TranslateTransform.XProperty,30,true);
+                Assert(transform.X==30 && !transform.HasAnimatedProperties,"system reduced motion snaps without transition");
+                Motion.SystemAnimationPreference=()=>true;
+                Motion.UserEnabled=false;
+                Motion.Move(transform,TranslateTransform.XProperty,40,true);
+                Assert(transform.X==40 && !transform.HasAnimatedProperties,"user-disabled motion snaps without transition");
+            } finally {Motion.SystemAnimationPreference=actualSystem;Motion.UserEnabled=priorMotion;}
+            var railLayer=(Canvas)shell.FindName("SidebarMotionLayer");
+            await WaitFor(()=>railLayer.Children.OfType<Border>().Any(x=>x.IsVisible),"sidebar selection uses persistent indicator");
+            var sidebarIndicator=railLayer.Children.OfType<Border>().Single();
+            Click((Button)shell.FindName("FavoritesButton"));
+            await WaitFor(()=>title.Text=="我的收藏","switching section changes content immediately");
+            Click((Button)shell.FindName("RecentButton"));
+            await WaitFor(()=>title.Text=="最近添加" && gallery.Items.Count==total,"rapid sidebar reversal returns to recent photos");
+            await WaitFor(()=>Math.Abs(sidebarIndicator.TransformToVisual(railLayer).Transform(new Point()).Y-
+                ((Button)shell.FindName("RecentButton")).TransformToVisual(railLayer).Transform(new Point()).Y)<.6,
+                "sidebar rail settles on current section");
+            Assert(ReferenceEquals(sidebarIndicator,railLayer.Children.OfType<Border>().Single()),"sidebar rail is not recreated on navigation");
+            var portrait=gallery.Items.Cast<Photo>().FirstOrDefault(x=>x.Name=="lossless-alpha.webp");
+            if(portrait!=null){
+                gallery.ScrollIntoView(portrait);
+                await WaitFor(()=>gallery.ItemContainerGenerator.ContainerFromItem(portrait) is ListBoxItem item &&
+                    Descendant<Thumb>(item)?.Source!=null,"full portrait thumbnail realized");
+                var thumb=Descendant<Thumb>((ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(portrait));
+                Assert(thumb.Stretch==Stretch.Uniform,"portrait thumbnail displays the entire original, not a crop");
+                var currentPanel=Descendant<Tiles>(gallery);
+                var fullHeight=currentPanel.ExtentHeight;
+                Tiles.SetThumbnailLayout(gallery,1);
+                await WaitFor(()=>currentPanel.ExtentHeight>fullHeight,"portrait priority increases gallery row height");
+                Tiles.SetThumbnailLayout(gallery,2);
+                gallery.ScrollIntoView(portrait);
+                await WaitFor(()=>currentPanel.ExtentHeight<fullHeight &&
+                    gallery.ItemContainerGenerator.ContainerFromItem(portrait) is ListBoxItem cropped &&
+                    Descendant<Thumb>(cropped)?.Stretch==Stretch.UniformToFill,"explicit crop restores compact cards");
+                Tiles.SetThumbnailLayout(gallery,0);
+                gallery.ScrollIntoView(portrait);
+                await WaitFor(()=>gallery.ItemContainerGenerator.ContainerFromItem(portrait) is ListBoxItem fitted &&
+                    Descendant<Thumb>(fitted)?.Stretch==Stretch.Uniform,"switching back restores full image without new decoding");
+            }
+            await Capture(w,"gallery-full-thumbnails");
             density.SelectedIndex = 0;
             Assert(Tiles.GetTileWidth(gallery) == 140 && library.Pref("galleryDensity") == "0", "compact thumbnail density applies and persists");
             density.SelectedIndex = 2;

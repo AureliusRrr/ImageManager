@@ -19,7 +19,7 @@ namespace FrameShelf {
         double? galleryOffsetBeforeSettings;
         double galleryTileWidthBeforeSettings;
         bool galleryPhotosOnlyBeforeSettings;
-        int galleryColumnsBeforeSettings, galleryFirstIndexBeforeSettings;
+        int galleryColumnsBeforeSettings, galleryFirstIndexBeforeSettings, galleryLayoutBeforeSettings;
         bool SettingsOpen { get { return settingsNav != null; } }
 
         void OpenSettings() { OpenSettingsAt(0); }
@@ -63,7 +63,7 @@ namespace FrameShelf {
             DockPanel.SetDock(title, Dock.Top); sidebar.Children.Add(title);
 
             var nav = new ListBox { Name = "SettingsNav", Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = Brushes.Transparent };
-            nav.Style = (Style)Application.Current.FindResource("SettingsNavigation");
+            nav.Style = (Style)Application.Current.FindResource("SlidingSettingsNavigation");
             AutomationProperties.SetName(nav, "设置分类");
             sidebar.Children.Add(nav);
             string[] labels = { "外观", "图库", "备份与恢复", "更新", "关于帧集" };
@@ -112,6 +112,7 @@ namespace FrameShelf {
                 header.Text = labels[selected]; intro.Text = details[selected];
                 body.Content = cached[selected] ?? (cached[selected] = pages[selected]());
                 scroller.ScrollToTop();
+                if (surface.IsVisible) Motion.Present(surface, 7);
             };
             nav.SelectedIndex = firstPage;
             var host = Find<ContentControl>("SettingsHost");
@@ -123,6 +124,7 @@ namespace FrameShelf {
             galleryColumnsBeforeSettings = tiles?.ColumnCount ?? 0;
             galleryFirstIndexBeforeSettings = tiles?.FirstIndex ?? -1;
             galleryTileWidthBeforeSettings = Tiles.GetTileWidth(gallery);
+            galleryLayoutBeforeSettings = Tiles.GetThumbnailLayout(gallery);
             galleryPhotosOnlyBeforeSettings = Tiles.GetPhotosOnly(gallery);
             gallerySelectionBeforeSettings = new HashSet<string>(gallery.SelectedItems.OfType<Photo>().Select(photo => photo.Id));
             galleryAnchorBeforeSettings = CurrentAnchor();
@@ -137,6 +139,7 @@ namespace FrameShelf {
             ShowDropHint(false);
             host.Content = layout;
             host.Visibility = Visibility.Visible;
+            Motion.Present(host, 9);
             Theme.ApplyFrame(this);
             back.Focus();
         }
@@ -149,6 +152,7 @@ namespace FrameShelf {
             settingsNav = null;
             Find<Grid>("LibraryPage").Visibility = galleryBeforeSettings;
             Find<Grid>("ViewerPage").Visibility = viewerBeforeSettings;
+            Motion.Present(position >= 0 ? Find<Grid>("ViewerPage") : Find<Grid>("LibraryPage"), 5);
             Theme.ApplyFrame(this, position >= 0);
             var prior = settingsReturnFocus as UIElement;
             settingsReturnFocus = null;
@@ -159,6 +163,7 @@ namespace FrameShelf {
             var previousTileWidth = galleryTileWidthBeforeSettings;
             var previousPhotosOnly = galleryPhotosOnlyBeforeSettings;
             var previousColumns = galleryColumnsBeforeSettings;
+            var previousLayout = galleryLayoutBeforeSettings;
             var previousFirstIndex = galleryFirstIndexBeforeSettings;
             gallerySelectionBeforeSettings = null;
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
@@ -205,6 +210,7 @@ namespace FrameShelf {
         bool ShowViewerFilm { get { return library.Pref("viewerFilm", "1") != "0"; } }
 
         void ApplyAppearance() {
+            Motion.UserEnabled = library.Pref("uiMotion","1") != "0";
             string choice = library.Pref("appearanceTheme");
             Theme.Apply(choice == "light" ? (bool?)false : choice == "dark" ? (bool?)true : null);
             Theme.ApplyFrame(this, position >= 0 && !SettingsOpen);
@@ -287,6 +293,25 @@ namespace FrameShelf {
             AutomationProperties.SetName(density, "图库缩略图大小");
             density.SelectionChanged += (s,e) => { if (density.SelectedIndex >= 0) galleryDensity.SelectedIndex = density.SelectedIndex; };
             panel.Children.Add(AppearanceRow("缩略图大小", "调整每行显示的图片数量。", density));
+            var thumbnailLayout = new ListBox { Name = "AppearanceThumbnailLayout", Width=224, Style=(Style)Application.Current.FindResource("Segments") };
+            foreach(var label in ThumbnailLayouts) {
+                var entry=new ListBoxItem {Content=label};
+                AutomationProperties.SetName(entry,label);thumbnailLayout.Items.Add(entry);
+            }
+            thumbnailLayout.SelectedIndex=Tiles.GetThumbnailLayout(gallery);
+            KeepChoice(thumbnailLayout);
+            thumbnailLayout.SelectionChanged+=(s,e)=>{if(thumbnailLayout.SelectedIndex>=0)ReportErrors(()=>SetThumbnailLayout(thumbnailLayout.SelectedIndex));};
+            AutomationProperties.SetName(thumbnailLayout,"缩略图构图");
+            panel.Children.Add(AppearanceRow("缩略图构图", "完整显示默认不裁切，竖幅优先增加高度；填满裁切保留紧凑模式。", thumbnailLayout));
+            var animations = new CheckBox {Name="AppearanceMotion",IsChecked=Motion.UserEnabled,Style=(Style)Application.Current.FindResource("PreferenceSwitch")};
+            AutomationProperties.SetName(animations,"界面动效");
+            RoutedEventHandler motionChanged=(s,e)=>ReportErrors(()=>{
+                Motion.UserEnabled=animations.IsChecked==true;
+                library.SetPref("uiMotion",Motion.UserEnabled?"1":"0");
+            });
+            animations.Checked+=motionChanged;animations.Unchecked+=motionChanged;
+            panel.Children.Add(AppearanceRow("界面动效","平滑切换选项、页面和菜单；系统关闭动画时自动禁用。",animations));
+
 
             var only = Find<CheckBox>("PhotosOnly");
             var captions = new CheckBox { Name = "AppearanceCaptions", IsChecked = only.IsChecked != true,

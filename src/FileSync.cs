@@ -38,7 +38,9 @@ namespace FrameShelf {
                         var version = await replicaTask;
                         if (closing || batchActive || restoring || loadingFavorite || scanTask != null) return;
                         if (version != seenExternalRevision) {
-                            RefreshAfterFiles();
+                            // An explicit refresh may already have read this version while
+                            // the background data_version request was in flight.
+                            RefreshAfterFiles(refreshGallery: displayedRevision != library.GalleryRevision);
                             UpdateWatches();
                             seenExternalRevision = version;
                         }
@@ -88,8 +90,8 @@ namespace FrameShelf {
             }
         }
 
-        void RefreshAfterFiles() {
-            RefreshGallery(CurrentAnchor());
+        void RefreshAfterFiles(bool refreshGallery = true) {
+            if (refreshGallery) RefreshGallery(CurrentAnchor());
             var old = Current;
             if (old == null) return;
             var indexed = (page == Recent ? pagePhotos : library.List(Recent)).ToDictionary(p => p.Id);

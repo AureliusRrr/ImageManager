@@ -27,8 +27,10 @@ namespace FrameShelf {
         readonly ListBox film;
         readonly TextBox searchBox;
         readonly ComboBox sortPhotos, filterFiles;
-        readonly DispatcherTimer searchDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+        CancellationTokenSource pendingSearch;
+        bool SearchPending => pendingSearch != null;
         readonly StackPanel albumNav;
+        MotionRail sidebarRail;
         readonly Grid stage;
         readonly Image full;
         readonly ScaleTransform scale = new ScaleTransform(1, 1);
@@ -73,6 +75,7 @@ namespace FrameShelf {
             searchBox = Find<TextBox>("SearchBox"); sortPhotos = Find<ComboBox>("SortPhotos"); filterFiles = Find<ComboBox>("FilterFiles");
             ConfigureGalleryQuery();
             ConfigureWorkspace();
+            sidebarRail = new MotionRail(Find<Canvas>("SidebarMotionLayer"), true);
             albumNav = Find<StackPanel>("AlbumNav");
             stage = Find<Grid>("CanvasArea"); full = Find<Image>("FullImage");
             var transform = new TransformGroup();
@@ -172,7 +175,7 @@ namespace FrameShelf {
                 SystemEvents.UserPreferenceChanged -= OnThemeChanged;
                 SystemParameters.StaticPropertyChanged -= OnSystemAppearanceChanged;
                 StopMonitoring();
-                searchDelay.Stop();
+                CancelSearch();
                 updateTimer.Stop();
                 lifetime.Cancel();
                 FinishBackups();
@@ -318,10 +321,12 @@ namespace FrameShelf {
 
         void Navigate(string next) {
             DismissFavoriteNotice();
-            if (next != page) SetSelectionMode(false);
+            bool changed = next != page;
+            if (changed) SetSelectionMode(false);
             SaveLocation();
             page = next; library.SetPref("page", next); library.SetPref("viewer", "");
             RefreshGallery(library.Pref("anchor:" + page), false);
+            if (changed) Motion.Present(Find<Grid>("Workspace"), 5);
         }
 
         void RefreshGallery(string anchor, bool retainSelection = true) {
@@ -330,23 +335,26 @@ namespace FrameShelf {
             if (page != Recent && page != Favorites && album == null) page = Recent;
             displayedRevision = library.GalleryRevision;
             pagePhotos = library.List(page);
-            ApplyGalleryQuery(anchor, retainSelection);
+            ApplyGalleryQuery(anchor, retainSelection, preserveDuplicateReveal: true);
             Find<TextBlock>("TitleText").Text = album != null ? album[1] : page == Favorites ? "我的收藏" : "最近添加";
             var counts = page == Recent ? new[] { pagePhotos.Count.ToString(), pagePhotos.Count(p => p.Favorite).ToString() }
                 : library.GalleryCounts();
-            Theme.Nav(Find<Button>("RecentButton"), Theme.Clock, "最近添加", page == Recent, counts[0]);
-            Theme.Nav(Find<Button>("FavoritesButton"), Theme.Heart, "我的收藏", page == Favorites, counts[1]);
+            Theme.Nav(Find<Button>("RecentButton"), Theme.Clock, "最近添加", page == Recent, counts[0], slide:true);
+            Theme.Nav(Find<Button>("FavoritesButton"), Theme.Heart, "我的收藏", page == Favorites, counts[1], slide:true);
 
             albumNav.Children.Clear();
+            Button active = page == Recent ? Find<Button>("RecentButton") : page == Favorites ? Find<Button>("FavoritesButton") : null;
             foreach (var a in albums) {
                 var button = new Button { Margin = new Thickness(0, 0, 0, 3) };
-                Theme.Nav(button, Theme.Album, a[1], page == a[0], a[2]);
+                Theme.Nav(button, Theme.Album, a[1], page == a[0], a[2], slide:true);
+                if (page == a[0]) active = button;
                 button.Click += (s, e) => ReportErrors(() => Navigate(a[0]));
                 button.ContextMenu = new ContextMenu();
                 AddMenuItem(button.ContextMenu, "重命名…", () => EditAlbum(a));
                 AddMenuItem(button.ContextMenu, "删除收藏夹…", () => DeleteAlbum(a));
                 albumNav.Children.Add(button);
             }
+            sidebarRail?.Select(page,active);
         }
 
         void ConfigureGalleryQuery() {
@@ -366,7 +374,7 @@ namespace FrameShelf {
                 library.SetPref("gallerySort", ((GallerySort)sortPhotos.SelectedIndex).ToString());
                 if (duplicates == null) ApplyGalleryQuery();
                 else if (displayedRevision != library.GalleryRevision) RefreshGallery(null);
-                else if (searchDelay.IsEnabled) ApplyGalleryQuery();
+                else if (SearchPending) ApplyGalleryQuery();
                 else {
                     duplicates = duplicates.Reorder(pagePhotos, (GallerySort)sortPhotos.SelectedIndex);
                     ShowGalleryResults(duplicates.Photos, null, SelectedPhotoIds(), true);
@@ -382,10 +390,8 @@ namespace FrameShelf {
             };
             searchBox.TextChanged += (s, e) => {
                 Find<Button>("ClearSearch").Visibility = searchBox.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-                searchDelay.Stop();
-                searchDelay.Start();
+                ScheduleSearch();
             };
-            searchDelay.Tick += (s, e) => ApplyGalleryQuery();
             Bind("ClearSearch", () => {
                 searchBox.Clear();
                 ApplyGalleryQuery();
@@ -399,16 +405,45 @@ namespace FrameShelf {
             });
         }
 
+        // A cancellable delay is independent of the WPF DispatcherTimer's native
+        // message/timer scheduling, which can stall when returning from a viewer.
+        void CancelSearch() {
+            var previous = pendingSearch;
+            pendingSearch = null;
+            previous?.Cancel();
+        }
+        async void ScheduleSearch() {
+            CancelSearch();
+            using (var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
+                pendingSearch = request;
+                try {
+                    await Task.Delay(160, request.Token);
+                    if (!closing && ReferenceEquals(pendingSearch, request) && !request.IsCancellationRequested) {
+                        pendingSearch = null;
+                        ApplyGalleryQuery();
+                    }
+                } catch (OperationCanceledException) { }
+                finally { if (ReferenceEquals(pendingSearch, request)) pendingSearch = null; }
+            }
+        }
+
         CancellationTokenSource duplicateRequest;
         DuplicateSearch duplicates;
         string pendingDuplicateReveal;
+        string duplicateQueryPage, duplicateQueryText;
 
-        void ApplyGalleryQuery(string anchor = null, bool retainSelection = true) {
-            searchDelay.Stop();
+        void ApplyGalleryQuery(string anchor = null, bool retainSelection = true, bool preserveDuplicateReveal = false) {
+            CancelSearch();
             var availability = (FileAvailability)filterFiles.SelectedIndex;
             bool filtered = !string.IsNullOrWhiteSpace(searchBox.Text) || availability != FileAvailability.All;
             duplicateRequest?.Cancel();
-            pendingDuplicateReveal = null;
+            // A background refresh can restart an in-flight duplicate comparison just as
+            // the viewer returns. Keep its requested reveal only for the same query.
+            if (!preserveDuplicateReveal || availability != FileAvailability.Duplicates ||
+                duplicateQueryPage != page || duplicateQueryText != searchBox.Text)
+                pendingDuplicateReveal = null;
+            duplicateQueryPage = page;
+            duplicateQueryText = searchBox.Text;
             var previousReview = duplicates;
             duplicates = null;
             var result = GalleryQuery.Apply(pagePhotos, searchBox.Text, (GallerySort)sortPhotos.SelectedIndex, availability);
@@ -436,7 +471,7 @@ namespace FrameShelf {
                 try {
                     var found = await Task.Run(() => DuplicateSearch.Run(candidates, token, progress,
                         library.AmbiguousFileIdentities()), token);
-                    if (token.IsCancellationRequested || closing) return;
+                    if (token.IsCancellationRequested || closing || request != duplicateRequest) return;
                     duplicates = found;
                     // A changed group or favorite invalidates any checks made against the old review.
                     if (SelectionActive && selected.Count > 0 && !found.SameReview(previousReview)) selected.Clear();

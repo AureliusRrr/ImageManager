@@ -198,7 +198,7 @@ namespace FrameShelf {
             return canvas;
         }
 
-        public static void Nav(Button button, string glyph, string label, bool selected, string suffix = null) {
+        public static void Nav(Button button, string glyph, string label, bool selected, string suffix = null, bool slide = false) {
             var row = new DockPanel();
             var icon = Icon(glyph);
             icon.Margin = new Thickness(0, 0, 10, 0);
@@ -215,7 +215,7 @@ namespace FrameShelf {
                 Text = label, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
                 FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal
             });
-            button.Style = (Style)Application.Current.FindResource("NavigationButton");
+            button.Style = (Style)Application.Current.FindResource(slide ? "SlidingNavigationButton" : "NavigationButton");
             button.SetValue(Selector.IsSelectedProperty, selected);
             AutomationProperties.SetName(button, label);
             button.Content = row;

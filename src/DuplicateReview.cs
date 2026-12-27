@@ -15,7 +15,7 @@ namespace FrameShelf {
         }
 
         void SelectExtraCopies() {
-            if (duplicates == null || duplicates.Groups == 0 || searchDelay.IsEnabled) return;
+            if (duplicates == null || duplicates.Groups == 0 || SearchPending) return;
             if (SelectionActive && gallery.SelectedItems.Count != 0) {
                 gallery.UnselectAll();
                 return;
