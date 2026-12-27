@@ -2051,17 +2051,47 @@ namespace FrameShelf {
             window.UpdateLayout();
             await WaitFor(()=>gallery.ItemContainerGenerator.ContainerFromItem(photo) is ListBoxItem,"scrolled keyboard tile realized");
             ((ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(photo)).Focus();
+            Assert(gallery.ItemContainerGenerator.ContainerFromItem(photo) is ListBoxItem focused && focused.IsKeyboardFocusWithin,
+                "scrolled tile owns keyboard focus before reflow");
             NativeKey(0x42,true);
             await WaitFor(()=>library.Pref("showSidebar")=="2" && gallery.IsKeyboardFocusWithin &&
                 gallery.ItemContainerGenerator.ContainerFromItem(photo) is ListBoxItem item && item.IsKeyboardFocusWithin,
                 "sidebar reflow retains the scrolled tile keyboard focus");
             Assert(ReferenceEquals(gallery.SelectedItem,photo),"sidebar reflow preserves selected image");
             NativeKey(0x27); // Right
-            await WaitFor(()=>gallery.SelectedIndex==index+1,"real Right continues keyboard browsing without clicking");
+            await WaitFor(()=>gallery.SelectedIndex==index+1 &&
+                gallery.ItemContainerGenerator.ContainerFromItem(gallery.SelectedItem) is ListBoxItem right && right.IsKeyboardFocusWithin,
+                "real Right continues keyboard browsing without clicking");
             NativeKey(0x42,true);
-            await WaitFor(()=>library.Pref("showSidebar")=="1" && gallery.IsKeyboardFocusWithin,"expansion leaves keyboard in gallery");
-            Press(gallery,Key.Home);
-            await WaitFor(()=>tiles.FirstIndex==0,"keyboard test restores the gallery at its start");
+            await WaitFor(()=>library.Pref("showSidebar")=="1" && gallery.IsKeyboardFocusWithin &&
+                gallery.ItemContainerGenerator.ContainerFromItem(gallery.SelectedItem) is ListBoxItem active && active.IsKeyboardFocusWithin,
+                "expansion restores the active tile focus");
+            NativeKey(0x24); // Home
+            await WaitFor(()=>gallery.SelectedIndex==0 && Descendant<Tiles>(gallery).FirstIndex==0,
+                "real Home restores the gallery at its start");
+            window.SetSelectionMode(true);
+            gallery.SelectedItems.Add(gallery.Items[1]);
+            gallery.SelectedItems.Add(gallery.Items[2]);
+            var selected=gallery.SelectedItems.Cast<Photo>().Select(x=>x.Id).OrderBy(x=>x).ToArray();
+            var independent=gallery.Items[index];
+            Descendant<Tiles>(gallery).AlignIndex(index);
+            window.UpdateLayout();
+            await WaitFor(()=>gallery.ItemContainerGenerator.ContainerFromItem(independent) is ListBoxItem,
+                "multi-select can focus a separate scrolled tile");
+            ((ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(independent)).Focus();
+            NativeKey(0x42,true);
+            await WaitFor(()=>library.Pref("showSidebar")=="2" &&
+                gallery.ItemContainerGenerator.ContainerFromItem(independent) is ListBoxItem focus && focus.IsKeyboardFocusWithin,
+                "multi-select sidebar toggle restores the independent focused tile");
+            Assert(selected.SequenceEqual(gallery.SelectedItems.Cast<Photo>().Select(x=>x.Id).OrderBy(x=>x)),
+                "sidebar reflow does not add or remove multiselected images");
+            NativeKey(0x42,true);
+            await WaitFor(()=>library.Pref("showSidebar")=="1","multi-select toggle expands sidebar");
+            window.SetSelectionMode(false);
+            gallery.Focus();
+            NativeKey(0x24);
+            await WaitFor(()=>gallery.SelectedIndex==0 && Descendant<Tiles>(gallery).FirstIndex==0,
+                "leaving selection mode returns to initial gallery");
         }
 
         static async Task CheckWorkspace(MainWindow window, Grid shell, ListBox gallery, Library library) {

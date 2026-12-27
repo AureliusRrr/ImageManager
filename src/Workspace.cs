@@ -7,7 +7,6 @@ using System.Windows.Controls.Primitives;
 using System.Collections.Generic;
 using System.Windows.Media;
 using System.Windows.Input;
-using System.Windows.Threading;
 
 namespace FrameShelf {
     // The clip follows virtualized cells and DPI changes without bitmap masks.
@@ -261,22 +260,28 @@ namespace FrameShelf {
         void TogglePanel() => TogglePanelCore(false);
         void TogglePanelCore(bool direct) {
             var previous=Keyboard.FocusedElement as UIElement;
-            var focusedPhoto=!direct && gallery.IsKeyboardFocusWithin
-                ? PhotoAt(previous) : null;
-            if(focusedPhoto!=null) gallery.Focus();
-            int version=galleryScrollVersion;
+            bool browsing=!direct && gallery.IsKeyboardFocusWithin;
+            var focusedPhoto=browsing ? (SelectionActive ? PhotoAt(previous) : gallery.SelectedItem as Photo) : null;
             int mode=sidebarMode==1?2:1;
             SetPanelMode(mode);
             library.SetPref("showSidebar",mode.ToString());
-            if(direct || previous==null || !previous.IsVisible || !previous.IsEnabled) {
-                if(focusedPhoto==null) Find<Button>("HidePanel").Focus();
-            }
-            if(focusedPhoto!=null) {
-                Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(() => {
-                    if(version!=galleryScrollVersion || !gallery.IsVisible || !gallery.IsKeyboardFocusWithin ||
-                       !gallery.Items.Contains(focusedPhoto)) return;
-                    RevealGalleryItem(focusedPhoto,moveFocusOnly:SelectionActive);
-                }));
+            if(focusedPhoto!=null && gallery.Items.Contains(focusedPhoto)) {
+                // Complete one reflow before restoring focus. A detached container
+                // can otherwise leave focus outside the gallery before a deferred
+                // callback, and a second shortcut can overtake that callback.
+                ++galleryScrollVersion;
+                gallery.UpdateLayout();
+                var tiles=Descendant<Tiles>(gallery);
+                int index=gallery.Items.IndexOf(focusedPhoto);
+                if(tiles!=null) tiles.RevealIndex(index);
+                else gallery.ScrollIntoView(focusedPhoto);
+                gallery.UpdateLayout();
+                var tile=gallery.ItemContainerGenerator.ContainerFromItem(focusedPhoto) as ListBoxItem;
+                if(tile==null || !tile.Focus()) gallery.Focus();
+            } else if(browsing) {
+                gallery.Focus();
+            } else if(direct || previous==null || !previous.IsVisible || !previous.IsEnabled) {
+                Find<Button>("HidePanel").Focus();
             }
         }
     }
