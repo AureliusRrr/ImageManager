@@ -27,6 +27,9 @@ namespace FrameShelf {
                 MeasureSiblings(output);
                 return 0;
             }
+            if (args.Length == 3 && args[2] == "--measure-thumbnail-viewport") {
+                return MeasureThumbnailViewport(output,fixtures);
+            }
             if (args.Length == 3 && args[2] == "--measure-thumbnails") {
                 MeasureThumbnails(output, demo).GetAwaiter().GetResult();
                 return 0;
@@ -62,6 +65,7 @@ namespace FrameShelf {
             CheckJpegOrientation(output);
             CheckThumbnailCache(output);
             CheckMemoryThumbnails(output).GetAwaiter().GetResult();
+            CheckAdaptiveThumbnails(output).GetAwaiter().GetResult();
             CheckFavoritePreservesWorkflow(output);
             CheckImageEditCopy(output);
             CheckFavoriteUndo(output, fixtures);
@@ -707,6 +711,133 @@ namespace FrameShelf {
             }
         }
 
+        static int MeasureThumbnailViewport(string output,string fixtures) {
+            Program.ConfigureDpi();
+            var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            Theme.Apply();Theme.Styles();
+            // Deterministic large portrait pattern, independent files and thumbnails.
+            const int pw=1440,ph=2160;
+            var pixels=new byte[pw*ph*3];
+            for(int y=0;y<ph;y++) for(int x=0;x<pw;x++) {
+                int i=(y*pw+x)*3;
+                byte tone=(byte)(((x/3+y/3)%2==0)?36:220);
+                pixels[i]=(byte)(tone/2+y%80);pixels[i+1]=tone;pixels[i+2]=(byte)(tone/2+x%80);
+            }
+            string first=Path.Combine(fixtures,"portrait-00.jpg");
+            var jpeg=new JpegBitmapEncoder {QualityLevel=92};
+            jpeg.Frames.Add(BitmapFrame.Create(BitmapSource.Create(pw,ph,96,96,PixelFormats.Bgr24,null,pixels,pw*3)));
+            using(var f=File.Create(first)) jpeg.Save(f);
+            for(int i=1;i<60;i++) File.Copy(first,Path.Combine(fixtures,"portrait-"+i.ToString("D2")+".jpg"));
+            var hashes=Directory.GetFiles(fixtures).ToDictionary(f=>f,f=>Sha256(f));
+            using(var library=new Library(Path.Combine(output,"data"))) {
+                library.AddRoot(fixtures);
+                library.Scan(System.Threading.CancellationToken.None);
+                library.SetPref("showSidebar","2");
+                library.SetPref("galleryDensity","2");
+                library.SetPref("thumbnailLayout","1");
+                var area=SystemParameters.WorkArea;
+                var window=new MainWindow(library,null){Left=area.Left,Top=area.Top,Width=Math.Min(area.Width,1210),
+                    Height=Math.Min(area.Height,790),ShowInTaskbar=false};
+                window.Loaded+=async (s,e)=>{
+                    try {
+                        var shell=(Grid)window.Content;
+                        var gallery=(ListBox)shell.FindName("Gallery");
+                        await WaitFor(()=>Descendant<Tiles>(gallery)!=null && gallery.Items.Count==60,
+                            "thumbnail benchmark loads all 60 independent portrait fixtures",320);
+                        var panel=Descendant<Tiles>(gallery);
+                        await WaitFor(()=>VisibleThumbs(panel).Count>0 && VisibleThumbs(panel).All(t=>t.Source!=null),
+                            "initial visible thumbnails loaded",400);
+                        var dpi=VisualTreeHelper.GetDpi(gallery);
+                        Console.WriteLine(FormattableString.Invariant(
+                            $"THUMB viewport={panel.ViewportWidth:F1}x{panel.ViewportHeight:F1} DIP; dpi={dpi.PixelsPerInchX:F0}; columns={panel.ColumnCount}; window={window.ActualWidth:F1}x{window.ActualHeight:F1}; original={pw}x{ph}"));
+                        // Measure actual rendered image geometry rather than the requested tile width.
+                        foreach(int mode in new[]{0,1,2}) {
+                            Tiles.SetThumbnailLayout(gallery,mode);
+                            window.UpdateLayout();
+                            await WaitFor(()=>VisibleThumbs(panel).Count>0 && VisibleThumbs(panel).All(t=>t.Source!=null),
+                                "visible images settle in composition "+mode,400);
+                            if(Environment.GetEnvironmentVariable("FRAMESHELF_BENCH_REQUIRE_TIER")=="1")
+                                await WaitFor(()=>VisibleThumbs(panel).All(t=>ThumbnailAdequate(t,panel,dpi)),
+                                    "adaptive source pixels cover actual drawing size",400);
+                            await Task.Delay(300);
+                            var loaded=VisibleThumbs(panel);
+                            foreach(var t in loaded.Take(2)) {
+                                var b=(BitmapSource)t.Source;
+                                var drawing=VisualTreeHelper.GetContentBounds(t);
+                                var dimensions=t.TransformToAncestor(panel).TransformBounds(drawing);
+                                double wx=dimensions.Width*dpi.DpiScaleX,hy=dimensions.Height*dpi.DpiScaleY;
+                                Assert(wx>0 && hy>0,"thumbnail has actual non-empty WPF drawing geometry");
+                                Console.WriteLine(FormattableString.Invariant(
+                                    $"THUMB layout={mode} bitmap={b.PixelWidth}x{b.PixelHeight} drawn={wx:F1}x{hy:F1}px upsample={Math.Max(wx/b.PixelWidth,hy/b.PixelHeight):F3} visible={loaded.Count}"));
+                            }
+                        }
+                        Tiles.SetThumbnailLayout(gallery,1);
+                        window.UpdateLayout();
+                        // Identical jumps in a cold-ish pass and two warm passes. Rendering callbacks
+                        // measure dispatcher composition opportunities, not physical display FPS.
+                        var intervals=new List<double>();var sw=System.Diagnostics.Stopwatch.StartNew();
+                        double prev=0;
+                        EventHandler render=(sender,args)=>{
+                            double now=sw.Elapsed.TotalMilliseconds;
+                            if(prev>0 && now>prev)intervals.Add(now-prev);
+                            prev=now;
+                        };
+                        CompositionTarget.Rendering+=render;
+                        try {
+                            for(int pass=0;pass<3;pass++) {
+                                var completions=new List<double>();int blanks=0,seen=0;
+                                long memory=0;
+                                intervals.Clear();prev=0;
+                                foreach(int index in new[]{0,12,24,36,48,59,44,32,18,0}) {
+                                    double start=sw.Elapsed.TotalMilliseconds;
+                                    panel.AlignIndex(index);
+                                    window.UpdateLayout();
+                                    var current=VisibleThumbs(panel);
+                                    Assert(current.Count>0,"scroll jump realizes visible thumbnail containers");
+                                    seen+=current.Count;blanks+=current.Count(t=>t.Source==null);
+                                    await WaitFor(()=>VisibleThumbs(panel).Count>0 && VisibleThumbs(panel).All(t=>t.Source!=null),
+                                        "scroll viewport settles",400);
+                                    completions.Add(sw.Elapsed.TotalMilliseconds-start);
+                                    using(var process=System.Diagnostics.Process.GetCurrentProcess())
+                                        memory=Math.Max(memory,process.WorkingSet64);
+                                    await Task.Delay(50);
+                                }
+                                double median=completions.OrderBy(x=>x).ElementAt(completions.Count/2);
+                                var sorted=intervals.OrderBy(x=>x).ToArray();
+                                double p95=sorted.Length==0?0:sorted[(int)Math.Floor((sorted.Length-1)*.95)];
+                                Console.WriteLine(FormattableString.Invariant(
+                                    $"THUMB scroll pass={pass} initialBlank={blanks}/{seen} medianSettleMs={median:F1} maxSettleMs={completions.Max():F1} renderIntervals={sorted.Length} renderP95Ms={p95:F1} peakSampledWorkingSetMiB={memory/1048576.0:F1}"));
+                            }
+                        } finally {CompositionTarget.Rendering-=render;}
+                        Assert(hashes.All(x=>x.Value.SequenceEqual(Sha256(x.Key))),"thumbnail viewport never modifies originals");
+                        window.Close();window.WaitForWork();app.Shutdown(0);
+                    } catch(Exception ex) {Console.Error.WriteLine(ex);if(window.IsVisible)window.Close();window.WaitForWork();app.Shutdown(1);}
+                };
+                window.Show();
+                return app.Run();
+            }
+        }
+        static bool ThumbnailAdequate(Thumb thumb,Tiles panel,DpiScale dpi) {
+            if(!(thumb.Source is BitmapSource b))return false;
+            var rect=thumb.TransformToAncestor(panel).TransformBounds(VisualTreeHelper.GetContentBounds(thumb));
+            return Math.Max(b.PixelWidth,b.PixelHeight)>=640 ||
+                (rect.Width*dpi.DpiScaleX<=b.PixelWidth+2 && rect.Height*dpi.DpiScaleY<=b.PixelHeight+2);
+        }
+
+        static List<Thumb> VisibleThumbs(Tiles panel) {
+            var result=new List<Thumb>();
+            if(panel==null)return result;
+            double h=panel.ViewportHeight;
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(panel);i++) {
+                if(!(VisualTreeHelper.GetChild(panel,i) is FrameworkElement item))continue;
+                var bounds=item.TransformToAncestor(panel).TransformBounds(new Rect(item.RenderSize));
+                if(bounds.Bottom<=0 || bounds.Top>=h)continue;
+                var thumb=Descendant<Thumb>(item);
+                if(thumb!=null)result.Add(thumb);
+            }
+            return result;
+        }
+
         static async Task MeasureThumbnails(string output, string demo) {
             var token = System.Threading.CancellationToken.None;
             var root = Path.Combine(output, "thumbs");
@@ -763,6 +894,45 @@ namespace FrameShelf {
             var small = new ThumbnailCache(root, 1);
             Assert(!ReferenceEquals(await small.Load(photos[0], token), await small.Load(photos[0], token)),
                 "oversized thumbnails bypass the memory cache");
+        }
+
+        static async Task CheckAdaptiveThumbnails(string output) {
+            string source=Path.Combine(output,"portrait.png");
+            byte[] hash=Sha256(source);
+            string root=Path.Combine(output,"adaptive-thumbnails");
+            var photo=Photo.Temporary(source);
+            photo.Id=Guid.NewGuid().ToString("N");
+            var token=System.Threading.CancellationToken.None;
+            var cache=new ThumbnailCache(root);
+            Assert(Imaging.ThumbnailTier(320)==320 && Imaging.ThumbnailTier(321)==448 &&
+                Imaging.ThumbnailTier(448)==448 && Imaging.ThumbnailTier(449)==640 &&
+                Imaging.ThumbnailTier(1500)==640,"thumbnail tiers are bounded");
+            var low=await cache.Load(photo,token,320);
+            var medium=await cache.Load(photo,token,448);
+            var high=await cache.Load(photo,token,640);
+            Assert(low.PixelHeight==320 && medium.PixelHeight==448 && high.PixelHeight==640,
+                "larger cards receive more decoded source pixels");
+            Assert(ReferenceEquals(high,await cache.Load(photo,token,320)),
+                "a high-tier memory preview satisfies a smaller card without decoding");
+            string directory=Path.Combine(root,photo.Id);
+            Assert(Directory.GetFiles(directory,"*.png").Length==3,"tiers preserve the old 320px cache");
+            var fresh=new ThumbnailCache(root);
+            Assert((await fresh.Load(photo,token,448)).PixelHeight==448,"higher tiers are durable after reopening");
+            photo.Missing=true;
+            using(File.Open(source,FileMode.Open,FileAccess.Write,FileShare.None)) {
+                Assert((await fresh.Load(photo,token,640)).PixelHeight==640,"offline preview works from the high tier");
+                foreach(var path in Directory.GetFiles(directory,"*-640.png"))File.Delete(path);
+                Assert((await fresh.Load(photo,token,640)).PixelHeight==448,
+                    "offline card falls back to an available lower tier");
+            }
+            photo.Missing=false;
+            photo.Stamp++;
+            Assert((await cache.Load(photo,token,448)).PixelHeight==448 &&
+                Directory.GetFiles(directory,"*.png").Length==1,"new metadata invalidates all previous disk tiers");
+            bool canceled=false;
+            try {await fresh.Load(photo,new System.Threading.CancellationToken(true),640);}
+            catch(OperationCanceledException){canceled=true;}
+            Assert(canceled && hash.SequenceEqual(Sha256(source)),"tier cancellation and durable cache never modify source bytes");
         }
 
         static void CheckThumbnailCache(string output) {
