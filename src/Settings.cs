@@ -63,7 +63,7 @@ namespace FrameShelf {
             DockPanel.SetDock(title, Dock.Top); sidebar.Children.Add(title);
 
             var nav = new ListBox { Name = "SettingsNav", Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = Brushes.Transparent };
-            nav.Style = (Style)Application.Current.FindResource("SettingsNavigation");
+            nav.Style = (Style)Application.Current.FindResource("SlidingSettingsNavigation");
             AutomationProperties.SetName(nav, "设置分类");
             sidebar.Children.Add(nav);
             string[] labels = { "外观", "图库", "备份与恢复", "更新", "关于帧集" };

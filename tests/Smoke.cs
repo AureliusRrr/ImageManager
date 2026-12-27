@@ -1393,18 +1393,37 @@ namespace FrameShelf {
                     item.TransformToVisual(motionLayer).Transform(new Point()).X)<.6;
             },"rapid segmented changes settle exactly on the latest selection");
             Assert(ReferenceEquals(indicator,motionLayer.Children.OfType<Border>().Single()),"segmented selection reuses a single indicator");
-            var transform=new TranslateTransform();
-            Motion.Move(transform,TranslateTransform.XProperty,100,true);
-            if(Motion.Enabled){
-                Assert(transform.HasAnimatedProperties,"motion enables a real WPF animation clock");
-                Motion.Move(transform,TranslateTransform.XProperty,20,true);
-                await WaitFor(()=>Math.Abs(transform.X-20)<.1,"interrupted slide settles to the final target");
-            } else Assert(transform.X==100,"system-reduced-motion path snaps to its final state");
             var priorMotion=Motion.UserEnabled;
-            Motion.UserEnabled=false;
-            Motion.Move(transform,TranslateTransform.XProperty,30,true);
-            Assert(transform.X==30 && !transform.HasAnimatedProperties,"disabling motion snaps without any transition");
-            Motion.UserEnabled=priorMotion;
+            var actualSystem=Motion.SystemAnimationPreference;
+            try {
+                // The CI desktop reports reduced motion by default. Exercise both preference
+                // branches on exactly the same live WPF controls, without changing OS settings.
+                Motion.SystemAnimationPreference=()=>true;
+                Motion.UserEnabled=true;
+                Assert(Motion.Enabled,"simulated animation-enabled system preference is honored");
+                density.SelectedIndex=2;
+                await WaitFor(()=>((TranslateTransform)indicator.RenderTransform).HasAnimatedProperties,
+                    "a real WPF animation clock is applied to the persistent indicator");
+                density.SelectedIndex=0;
+                density.SelectedIndex=1;
+                await WaitFor(()=>{
+                    var item=density.ItemContainerGenerator.ContainerFromIndex(1) as FrameworkElement;
+                    return item!=null && Math.Abs(indicator.TransformToVisual(motionLayer).Transform(new Point()).X -
+                        item.TransformToVisual(motionLayer).Transform(new Point()).X)<.6;
+                },"animated rapid reversal settles on the last-selected segment");
+                var transform=new TranslateTransform();
+                Motion.Move(transform,TranslateTransform.XProperty,100,true);
+                Assert(transform.HasAnimatedProperties,"motion installs an actual animation clock");
+                Motion.Move(transform,TranslateTransform.XProperty,20,true);
+                await WaitFor(()=>Math.Abs(transform.X-20)<.1,"interrupted slide settles to exact destination");
+                Motion.SystemAnimationPreference=()=>false;
+                Motion.Move(transform,TranslateTransform.XProperty,30,true);
+                Assert(transform.X==30 && !transform.HasAnimatedProperties,"system reduced motion snaps without transition");
+                Motion.SystemAnimationPreference=()=>true;
+                Motion.UserEnabled=false;
+                Motion.Move(transform,TranslateTransform.XProperty,40,true);
+                Assert(transform.X==40 && !transform.HasAnimatedProperties,"user-disabled motion snaps without transition");
+            } finally {Motion.SystemAnimationPreference=actualSystem;Motion.UserEnabled=priorMotion;}
             var railLayer=(Canvas)shell.FindName("SidebarMotionLayer");
             await WaitFor(()=>railLayer.Children.OfType<Border>().Any(x=>x.IsVisible),"sidebar selection uses persistent indicator");
             var sidebarIndicator=railLayer.Children.OfType<Border>().Single();

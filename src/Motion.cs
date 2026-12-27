@@ -10,7 +10,10 @@ namespace FrameShelf {
     // Render-only transitions never change layout, selection, focus or command timing.
     public static class Motion {
         internal static bool UserEnabled { get; set; } = true;
-        internal static bool Enabled => UserEnabled && SystemParameters.ClientAreaAnimation && !Theme.HighContrast;
+        // Default reads the actual OS accessibility preference. The test executable can
+        // inject the two possible values without modifying the Windows installation.
+        internal static Func<bool> SystemAnimationPreference = () => SystemParameters.ClientAreaAnimation;
+        internal static bool Enabled => UserEnabled && SystemAnimationPreference() && !Theme.HighContrast;
         static DoubleAnimation Ease(double from, double to, int milliseconds) {
             return new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(milliseconds)) {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
