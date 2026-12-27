@@ -439,6 +439,14 @@
             </Canvas></Viewbox>
           </Button>
           <Border Width="1" Height="19" Background="{DynamicResource ViewerEdge}" Margin="12,0"/>
+          <Button x:Name="ViewerReveal" Style="{StaticResource ViewerButton}" Width="36" Padding="0" Margin="0,0,4,0"
+                  ToolTip="在资源管理器中显示 (Ctrl+Shift+E)" AutomationProperties.Name="打开所在目录">
+            <Canvas Width="20" Height="20"><Path Style="{StaticResource Line}" Data="M2,5 H8 L10,7 H18 V16 H2 Z M2,8 H18"/></Canvas>
+          </Button>
+          <Button x:Name="EditImage" Style="{StaticResource ViewerButton}" Width="36" Padding="0" Margin="0,0,4,0"
+                  ToolTip="编辑图片 (Ctrl+E)" AutomationProperties.Name="编辑图片" IsEnabled="False">
+            <Canvas Width="20" Height="20"><Path Style="{StaticResource Line}" Data="M3,13 L3,17 L7,17 L17,7 L13,3 Z M11,5 L15,9"/></Canvas>
+          </Button>
           <Button x:Name="ImageInfo" Style="{StaticResource ViewerButton}" Width="36" Padding="0"
                   ToolTip="图片信息 (I)" AutomationProperties.Name="图片信息">
             <Canvas Width="20" Height="20">

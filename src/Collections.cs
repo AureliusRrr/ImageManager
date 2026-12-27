@@ -15,9 +15,15 @@ namespace FrameShelf {
             menu.Items.Add(item);
         }
 
-        static void RevealFile(Photo photo) {
+        void RevealFile(Photo photo) {
             if (!File.Exists(photo.FilePath)) throw new FileNotFoundException("找不到原文件。", photo.FilePath);
-            using (Process.Start("explorer.exe", "/select,\"" + photo.FilePath + "\"")) { }
+            revealPath(photo.FilePath);
+        }
+
+        static void RevealInExplorer(string path) {
+            using (Process.Start(new ProcessStartInfo(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"),
+                "/select,\"" + path + "\"") { UseShellExecute = false })) { }
         }
 
         void OpenGalleryMenu(FrameworkElement owner, PlacementMode placement) {

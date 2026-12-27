@@ -53,7 +53,7 @@ namespace FrameShelf {
                 ? (int)originalPixelSize.Width + " × " + (int)originalPixelSize.Height + " 像素" : "—";
             Find<TextBlock>("InfoModified").Text = photo.Stamp > 0 && photo.Stamp <= DateTime.MaxValue.Ticks
                 ? new DateTime(photo.Stamp, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "—";
-            Find<Button>("InfoReveal").IsEnabled = !photo.Missing;
+            Find<Button>("InfoReveal").IsEnabled = !photo.Missing && File.Exists(photo.FilePath);
         }
         WindowState windowStateBeforeViewer;
         WindowStyle windowStyleBeforeViewer;
@@ -304,6 +304,7 @@ namespace FrameShelf {
             imageName.Text = photo.Name;
             imageName.ToolTip = photo.FilePath + "\n拖动文件名可将原图复制到其他窗口";
             originalPixelSize = new Size();
+            Find<Button>("EditImage").IsEnabled = false;
             detailFailed = false;
             UpdateViewerPosition();
             UpdateHeart();
@@ -330,6 +331,8 @@ namespace FrameShelf {
                 if (version != loadVersion || closing) return;
                 originalPixelSize = size;
                 full.Source = bitmap;
+                Find<Button>("EditImage").IsEnabled = !photo.Missing && ImageEditCopy.CanEdit(size);
+                Find<Button>("EditImage").ToolTip = ImageEditCopy.CanEdit(size) ? "编辑图片 (Ctrl+E)" : "图片太大，暂不支持在帧集中编辑";
                 Find<Button>("ZoomIn").IsEnabled = Find<Button>("ZoomOut").IsEnabled = Find<Button>("ActualPixels").IsEnabled = true;
                 Find<StackPanel>("ImageError").Visibility = Visibility.Collapsed;
                 UpdateViewerPosition();
@@ -387,6 +390,7 @@ namespace FrameShelf {
             var index = Find<TextBlock>("ImageIndex");
             index.Text = detailFailed ? "仅显示预览 · 点 1:1 重试  ·  " + label : label;
             index.ToolTip = detailFailed ? "未能读取原始像素。请检查文件是否可用，再点 1:1 或按 Ctrl+1 重试。" : null;
+            Find<Button>("ViewerReveal").IsEnabled = Current != null && !Current.Missing && File.Exists(Current.FilePath);
             Find<Button>("Prev").IsEnabled = position > 0;
             Find<Button>("Next").IsEnabled = position < sequence.Count - 1;
         }
@@ -452,6 +456,8 @@ namespace FrameShelf {
                     if (fullscreenViewer) SetViewerFullscreen(false);
                     else CloseViewer();
                 }
+                else if (e.Key == Key.E && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) { if (!e.IsRepeat && Find<Button>("ViewerReveal").IsEnabled) ReportErrors(RevealCurrent); }
+                else if (e.Key == Key.E && Keyboard.Modifiers == ModifierKeys.Control) { if (!e.IsRepeat && Find<Button>("EditImage").IsEnabled) ReportErrors(EditCurrent); }
                 else if (e.Key == Key.I && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleImageInfo(); }
                 else if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleViewerFullscreen(); }
                 else if (e.Key == Key.Left) Step(-1);

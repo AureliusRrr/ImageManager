@@ -63,6 +63,7 @@ namespace FrameShelf {
             CheckThumbnailCache(output);
             CheckMemoryThumbnails(output).GetAwaiter().GetResult();
             CheckFavoritePreservesWorkflow(output);
+            CheckImageEditCopy(output);
             CheckFavoriteUndo(output, fixtures);
             bool checkWebp = args.Length != 3 || args[2] != "--without-webp";
             if (checkWebp) {
@@ -138,7 +139,10 @@ namespace FrameShelf {
                             recovered.Restore(autoBackup);
                             Assert(recovered.Pref("page")=="favorites" && recovered.Pref("viewer").Length>0,"exit backup contains final viewing location");
                         }
-                        var external = new MainWindow(library, externalPath) { ShowInTaskbar = false, ShowActivated = false };
+                        string revealedImage = null;
+                        string editDestination = Path.Combine(output, "edited-workflow-copy.png");
+                        var external = new MainWindow(library, externalPath, revealPath: path => revealedImage = path,
+                            pickEditedCopy: (owner, suggested) => editDestination) { ShowInTaskbar = false, ShowActivated = false };
                         external.Loaded += async (s, evt) => {
                             try {
                                 var shell = (Grid)external.Content;
@@ -156,6 +160,30 @@ namespace FrameShelf {
                                 Click((Button)shell.FindName("Prev"));
                                 await WaitFor(() => imageName.Text == Path.GetFileName(externalPath), "previous returns to the requested image");
                                 Assert(library.ByPath(externalPath) == null, "external preview is not indexed");
+                                var reveal = (Button)shell.FindName("ViewerReveal");
+                                var edit = (Button)shell.FindName("EditImage");
+                                Assert(reveal.IsEnabled && edit.IsEnabled, "external photo offers direct folder and editor actions");
+                                Click(reveal);
+                                await WaitFor(() => revealedImage == externalPath, "direct folder action selects the current external image, with its Unicode path");
+                                Click(edit);
+                                await WaitFor(() => Application.Current.Windows.OfType<ImageEditWindow>().Any(x => x.IsVisible), "editor opens from the viewer toolbar");
+                                var editor = Application.Current.Windows.OfType<ImageEditWindow>().Single(x => x.IsVisible);
+                                Assert(!editor.SaveButton.IsEnabled && editor.EditTransform.IsIdentity, "editor starts from original pixels with no pending edits");
+                                Click(editor.RotateRightButton);
+                                await WaitFor(() => editor.SaveButton.IsEnabled && !editor.EditTransform.IsIdentity, "rotating enables export");
+                                Click(editor.UndoButton);
+                                await WaitFor(() => editor.EditTransform.IsIdentity && !editor.SaveButton.IsEnabled, "undo restores the original");
+                                Click(editor.FlipHorizontalButton);
+                                await WaitFor(() => editor.SaveButton.IsEnabled, "flipping enables export");
+                                await Capture(editor, "editor");
+                                Click(editor.SaveButton);
+                                await WaitFor(() => File.Exists(editDestination) && editor.RevealButton.IsEnabled, "editor writes a new PNG copy", 320);
+                                Click(editor.RevealButton);
+                                await WaitFor(() => revealedImage == editDestination, "editor can reveal its exported copy");
+                                Assert(Sha256(externalPath).SequenceEqual(externalHash), "editor never rewrites the original ComfyUI workflow PNG");
+                                Click(editor.CloseButton);
+                                await WaitFor(() => !editor.IsVisible && imageName.Text == Path.GetFileName(externalPath), "closing editor returns to the same viewer image");
+
                                 Click((Button)shell.FindName("Heart"));
                                 await WaitFor(() => library.ByPath(externalPath)?.Favorite == true && ((Button)shell.FindName("Heart")).IsEnabled, "external favorite is added");
                                 external.Close(); external.WaitForWork();
@@ -757,6 +785,38 @@ namespace FrameShelf {
             }
         }
 
+        static void CheckImageEditCopy(string output) {
+            string folder = Directory.CreateDirectory(Path.Combine(output, "edit-copy-fixtures")).FullName;
+            string original = Path.Combine(folder, "原图.png"), result = Path.Combine(folder, "旋转.png"),
+                flipped = Path.Combine(folder, "翻转.png");
+            // Six distinguishable opaque pixels; use explicit BGRA order and verify the
+            // real PNG encoder/decoder, not just an expected matrix or thumbnail.
+            byte[] pixels = Enumerable.Range(1,6).SelectMany(n=>new byte[] {(byte)(n*11), (byte)(n*13), (byte)(n*17), 255}).ToArray();
+            var bitmap = BitmapSource.Create(3,2,96,96,PixelFormats.Bgra32,null,pixels,12);
+            var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using(var file = File.Create(original)) encoder.Save(file);
+            var originalHash = Sha256(original);
+            var copy = new ImageEditCopy(original,new Size(3,2));
+            copy.WritePng(result,ImageEditCopy.RotateRight);
+            copy.WritePng(flipped,ImageEditCopy.FlipHorizontal);
+            var rotated = new FormatConvertedBitmap(Imaging.Decode(result,0),PixelFormats.Bgra32,null,0);
+            var mirror = new FormatConvertedBitmap(Imaging.Decode(flipped,0),PixelFormats.Bgra32,null,0);
+            Assert(rotated.PixelWidth==2 && rotated.PixelHeight==3, "editing rotates the actual original-size pixels");
+            Assert(mirror.PixelWidth==3 && mirror.PixelHeight==2, "horizontal flip preserves dimensions");
+            byte[] actual = new byte[24], reversed = new byte[24];
+            rotated.CopyPixels(actual,8,0); mirror.CopyPixels(reversed,12,0);
+            byte[] expected = new[]{3,0,4,1,5,2}.SelectMany(n=>pixels.Skip(n*4).Take(4)).ToArray();
+            byte[] expectedFlip = new[]{2,1,0,5,4,3}.SelectMany(n=>pixels.Skip(n*4).Take(4)).ToArray();
+            Assert(actual.SequenceEqual(expected) && reversed.SequenceEqual(expectedFlip), "rotation and flip preserve exact pixel order and colors");
+            bool blocked = false, originalBlocked = false;
+            var existingHash = Sha256(result);
+            try { copy.WritePng(result,ImageEditCopy.FlipVertical); } catch(IOException) { blocked = true; }
+            try { copy.WritePng(original,ImageEditCopy.FlipVertical); } catch(IOException) { originalBlocked = true; }
+            Assert(blocked && originalBlocked && Sha256(result).SequenceEqual(existingHash) &&
+                Sha256(original).SequenceEqual(originalHash), "editing cannot overwrite original or existing destination");
+            Assert(!Directory.EnumerateFiles(folder,"*.tmp").Any() && !ImageEditCopy.CanEdit(new Size(16000,16000)), "safe export leaves no temp file and bounds large allocations");
+        }
+
         static void CheckFavoritePreservesWorkflow(string output) {
             string original = Path.Combine(output, "workflow.png");
             File.WriteAllBytes(original, Convert.FromBase64String(WorkflowPng));
@@ -1276,6 +1336,10 @@ namespace FrameShelf {
             sort.IsDropDownOpen = true;
             var popup = (System.Windows.Controls.Primitives.Popup)sort.Template.FindName("PART_Popup", sort);
             await WaitFor(() => popup.IsOpen && popup.Child.IsVisible, "sorting dropdown opens with the themed template");
+            var activeOption = (ComboBoxItem)sort.ItemContainerGenerator.ContainerFromIndex(sort.SelectedIndex);
+            await WaitFor(() => activeOption != null && activeOption.Template.FindName("Chosen", activeOption) is System.Windows.Shapes.Path tick && tick.Visibility == Visibility.Visible,
+                "menu shows a checkmark on the selected sort option");
+
             sort.IsDropDownOpen = false;
             sort.SelectedIndex = (int)GallerySort.Largest;
             var sizes = gallery.Items.Cast<Photo>().Select(p => p.Size).ToArray();
@@ -1287,6 +1351,17 @@ namespace FrameShelf {
             await WaitFor(() => full.Source != null, "large image loads");
             Assert(((TextBlock)shell.FindName("ImageName")).Text == photo.Name, "the selected photo opens");
             await Capture(w, "viewer");
+            // A compact window is a common desktop workflow when dragging to another app.
+            double viewerWidth = w.Width, viewerHeight = w.Height;
+            w.Width = w.MinWidth; w.Height = w.MinHeight; w.UpdateLayout();
+            foreach (var controlName in new[]{"Back","ViewerReveal","EditImage","ImageInfo","Heart","Fullscreen"}) {
+                var control = (FrameworkElement)shell.FindName(controlName);
+                var bounds = control.TransformToAncestor(shell).TransformBounds(new Rect(control.RenderSize));
+                Assert(bounds.Left >= 0 && bounds.Right <= shell.ActualWidth + 1 && bounds.Width >= 30, controlName + " visible at minimal viewer width");
+            }
+            await Capture(w, "viewer-compact");
+            w.Width = viewerWidth; w.Height = viewerHeight; w.UpdateLayout();
+
             var information = (Border)shell.FindName("InfoPanel");
             var infoPath = (TextBlock)shell.FindName("InfoPath");
             var canvas = (Grid)shell.FindName("CanvasArea");

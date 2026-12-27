@@ -36,6 +36,8 @@ namespace FrameShelf {
         readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         readonly string launchFile;
         readonly Func<string> pickImage;
+        readonly Action<string> revealPath;
+        readonly Func<Window, string, string> pickEditedCopy;
         Task<bool> scanTask;
         long displayedRevision;
         int galleryScrollVersion;
@@ -48,10 +50,12 @@ namespace FrameShelf {
         Point? drag;
         Photo Current { get { return position < 0 ? null : sequence[position]; } }
 
-        public MainWindow(Library library, string launchFile, string defaultBackupFolder = null, Func<string> pickImage = null) {
+        public MainWindow(Library library, string launchFile, string defaultBackupFolder = null, Func<string> pickImage = null, Action<string> revealPath = null, Func<Window, string, string> pickEditedCopy = null) {
             this.library = library;
             this.launchFile = launchFile;
             this.pickImage = pickImage ?? ChooseImage;
+            this.revealPath = revealPath ?? RevealInExplorer;
+            this.pickEditedCopy = pickEditedCopy;
             this.defaultBackupFolder = defaultBackupFolder;
             page = library.Pref("page", Recent);
             ApplyAppearance();
@@ -98,6 +102,8 @@ namespace FrameShelf {
             Bind("Prev", () => Step(-1)); Bind("Next", () => Step(1));
             Bind("Fit", ResetZoom); Bind("ActualPixels", ShowActualPixels);
             Bind("Fullscreen", ToggleViewerFullscreen);
+            Bind("ViewerReveal", RevealCurrent);
+            Bind("EditImage", EditCurrent);
             Find<Button>("Heart").Click += async (s, e) => await ToggleCurrentFavorite();
             Bind("Locate", () => Relocate(Current));
             Find<Button>("Locate").Visibility = Visibility.Collapsed;
