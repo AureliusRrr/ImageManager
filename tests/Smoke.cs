@@ -1364,9 +1364,9 @@ namespace FrameShelf {
                     ((TextBlock)shell.FindName("EmptyTitle")).Text + "; hint=" + ((TextBlock)shell.FindName("EmptyHint")).Text +
                     "; status=" + ((TextBlock)shell.FindName("Status")).Text + "; viewer=" + ((Grid)shell.FindName("ViewerPage")).IsVisible);
                 Console.WriteLine("Duplicate diagnostic: " + string.Join(" | ", gallery.Items.Cast<Photo>().Take(12).Select(p=>p.Name)));
-                foreach (string field in new [] { "searchDelay", "duplicateRequest", "duplicates", "duplicateQueryPage", "duplicateQueryText", "displayedRevision", "position" }) {
+                foreach (string field in new [] { "pendingSearch", "duplicateRequest", "duplicates", "duplicateQueryPage", "duplicateQueryText", "displayedRevision", "position" }) {
                     var value = typeof(MainWindow).GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(w);
-                    Console.WriteLine(field + "=" + (value is System.Windows.Threading.DispatcherTimer timer ? timer.IsEnabled.ToString() : Convert.ToString(value)));
+                    Console.WriteLine(field + "=" + Convert.ToString(value));
                 }
                 throw;
             }

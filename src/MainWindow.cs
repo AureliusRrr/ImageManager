@@ -27,8 +27,8 @@ namespace FrameShelf {
         readonly ListBox film;
         readonly TextBox searchBox;
         readonly ComboBox sortPhotos, filterFiles;
-        // Search intent must not be starved by layout/render work after closing the viewer.
-        readonly DispatcherTimer searchDelay = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(160) };
+        CancellationTokenSource pendingSearch;
+        bool SearchPending => pendingSearch != null;
         readonly StackPanel albumNav;
         MotionRail sidebarRail;
         readonly Grid stage;
@@ -175,7 +175,7 @@ namespace FrameShelf {
                 SystemEvents.UserPreferenceChanged -= OnThemeChanged;
                 SystemParameters.StaticPropertyChanged -= OnSystemAppearanceChanged;
                 StopMonitoring();
-                searchDelay.Stop();
+                CancelSearch();
                 updateTimer.Stop();
                 lifetime.Cancel();
                 FinishBackups();
@@ -374,7 +374,7 @@ namespace FrameShelf {
                 library.SetPref("gallerySort", ((GallerySort)sortPhotos.SelectedIndex).ToString());
                 if (duplicates == null) ApplyGalleryQuery();
                 else if (displayedRevision != library.GalleryRevision) RefreshGallery(null);
-                else if (searchDelay.IsEnabled) ApplyGalleryQuery();
+                else if (SearchPending) ApplyGalleryQuery();
                 else {
                     duplicates = duplicates.Reorder(pagePhotos, (GallerySort)sortPhotos.SelectedIndex);
                     ShowGalleryResults(duplicates.Photos, null, SelectedPhotoIds(), true);
@@ -390,10 +390,8 @@ namespace FrameShelf {
             };
             searchBox.TextChanged += (s, e) => {
                 Find<Button>("ClearSearch").Visibility = searchBox.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-                searchDelay.Stop();
-                searchDelay.Start();
+                ScheduleSearch();
             };
-            searchDelay.Tick += (s, e) => ApplyGalleryQuery();
             Bind("ClearSearch", () => {
                 searchBox.Clear();
                 ApplyGalleryQuery();
@@ -407,13 +405,35 @@ namespace FrameShelf {
             });
         }
 
+        // A cancellable delay is independent of the WPF DispatcherTimer's native
+        // message/timer scheduling, which can stall when returning from a viewer.
+        void CancelSearch() {
+            var previous = pendingSearch;
+            pendingSearch = null;
+            previous?.Cancel();
+        }
+        async void ScheduleSearch() {
+            CancelSearch();
+            using (var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token)) {
+                pendingSearch = request;
+                try {
+                    await Task.Delay(160, request.Token);
+                    if (!closing && ReferenceEquals(pendingSearch, request) && !request.IsCancellationRequested) {
+                        pendingSearch = null;
+                        ApplyGalleryQuery();
+                    }
+                } catch (OperationCanceledException) { }
+                finally { if (ReferenceEquals(pendingSearch, request)) pendingSearch = null; }
+            }
+        }
+
         CancellationTokenSource duplicateRequest;
         DuplicateSearch duplicates;
         string pendingDuplicateReveal;
         string duplicateQueryPage, duplicateQueryText;
 
         void ApplyGalleryQuery(string anchor = null, bool retainSelection = true, bool preserveDuplicateReveal = false) {
-            searchDelay.Stop();
+            CancelSearch();
             var availability = (FileAvailability)filterFiles.SelectedIndex;
             bool filtered = !string.IsNullOrWhiteSpace(searchBox.Text) || availability != FileAvailability.All;
             duplicateRequest?.Cancel();
