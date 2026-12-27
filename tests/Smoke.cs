@@ -1355,8 +1355,21 @@ namespace FrameShelf {
                 "after a duplicate rescan the last viewed copy is selected and visible");
             order.SelectedIndex = (int)GallerySort.Newest;
             search.Text = "name:sample ext:png";
-            await WaitFor(() => gallery.Items.Count == 0 && ((TextBlock)shell.FindName("EmptyTitle")).Text == "未找到重复图片",
-                "unique file shows a dedicated empty result", attempts: 400);
+            try {
+                await WaitFor(() => gallery.Items.Count == 0 && ((TextBlock)shell.FindName("EmptyTitle")).Text == "未找到重复图片",
+                    "unique file shows a dedicated empty result", attempts: 400);
+            } catch {
+                Console.WriteLine("Duplicate diagnostic: search=" + search.Text + "; state=" + state.SelectedIndex +
+                    "; sort=" + order.SelectedIndex + "; items=" + gallery.Items.Count + "; title=" +
+                    ((TextBlock)shell.FindName("EmptyTitle")).Text + "; hint=" + ((TextBlock)shell.FindName("EmptyHint")).Text +
+                    "; status=" + ((TextBlock)shell.FindName("Status")).Text + "; viewer=" + ((Grid)shell.FindName("ViewerPage")).IsVisible);
+                Console.WriteLine("Duplicate diagnostic: " + string.Join(" | ", gallery.Items.Cast<Photo>().Take(12).Select(p=>p.Name)));
+                foreach (string field in new [] { "searchDelay", "duplicateRequest", "duplicates", "duplicateQueryPage", "duplicateQueryText", "displayedRevision", "position" }) {
+                    var value = typeof(MainWindow).GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(w);
+                    Console.WriteLine(field + "=" + (value is System.Windows.Threading.DispatcherTimer timer ? timer.IsEnabled.ToString() : Convert.ToString(value)));
+                }
+                throw;
+            }
             Click((Button)shell.FindName("ResetFilters"));
             await WaitFor(() => gallery.Items.Count == total && gallery.Items.Cast<Photo>().All(p => p.DuplicateGroup == 0),
                 "clearing duplicates restores the full gallery and its original labels");
