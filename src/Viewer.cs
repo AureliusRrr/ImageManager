@@ -24,6 +24,18 @@ namespace FrameShelf {
 
         internal ContextMenu CreateViewerMenu(FrameworkElement owner) {
             var menu = new ContextMenu { PlacementTarget = owner, Placement = PlacementMode.MousePoint };
+            // The picture canvas is neutral dark even when the library is light.
+            // Its menu should follow that surface, rather than flashing a white popup.
+            if (!Theme.HighContrast) {
+                menu.Resources["MenuGlass"] = Theme.Brush("ViewerSurface");
+                menu.Resources["MenuEdge"] = Theme.Brush("ViewerEdge");
+                menu.Resources["MenuDivider"] = Theme.Brush("ViewerEdge");
+                menu.Resources["MenuInk"] = Theme.Brush("ViewerInk");
+                menu.Resources["MenuMuted"] = Theme.Brush("ViewerMuted");
+                menu.Resources["MenuDisabled"] = Theme.Brush("ViewerMuted");
+                menu.Resources["MenuHighlight"] = Theme.Brush("ViewerHover");
+                menu.Resources["MenuHighlightInk"] = Theme.Brush("ViewerInk");
+            }
             var photo = Current;
             if (photo == null) return menu;
             AddMenuItem(menu, "复制文件路径", () => Clipboard.SetText(photo.FilePath));

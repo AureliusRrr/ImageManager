@@ -209,6 +209,10 @@ namespace FrameShelf {
                                 var viewerMenu = external.CreateViewerMenu((Grid)shell.FindName("CanvasArea"));
                                 viewerMenu.IsOpen = true;
                                 await WaitFor(() => viewerMenu.IsOpen, "viewer context menu opens with file actions");
+                                var viewerMenuSurface = viewerMenu.Template.FindName("MenuSurface", viewerMenu) as Border;
+                                Assert(viewerMenuSurface != null && ((SolidColorBrush)viewerMenuSurface.Background).Color ==
+                                    ((SolidColorBrush)Theme.Brush("ViewerSurface")).Color,
+                                    "viewer menu follows its dark canvas even with a light library theme");
                                 await CaptureSurface(viewerMenu, "viewer-menu");
                                 var menuReveal = viewerMenu.Items.OfType<MenuItem>().Single(x => (string)x.Header == "在资源管理器中显示");
                                 revealedImage = null;
