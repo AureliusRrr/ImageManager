@@ -1304,6 +1304,7 @@ namespace FrameShelf {
             await CheckGalleryKeys(w, gallery);
             await CheckWorkspace(w, shell, gallery, library);
             await CheckCommands(w, shell, gallery);
+            await CheckSidebarKeyboard(w,shell,gallery,library);
             await CheckContextMenu(shell, gallery);
             await CheckSelection(shell, gallery, library);
             await CheckTextEditorMenu((TextBox)shell.FindName("SearchBox"));
@@ -2002,6 +2003,97 @@ namespace FrameShelf {
             await WaitFor(() => gallery.Items.Count > 50, "recent page returns after a palette jump");
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern void keybd_event(byte vk,byte scan,uint flags,IntPtr extra);
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
+        static void NativeKey(byte vk,bool control=false) {
+            if(control) keybd_event(0x11,0,0,IntPtr.Zero);
+            try { keybd_event(vk,0,0,IntPtr.Zero); keybd_event(vk,0,2,IntPtr.Zero); }
+            finally { if(control) keybd_event(0x11,0,2,IntPtr.Zero); }
+        }
+
+        static async Task CheckSidebarKeyboard(MainWindow window, Grid shell,ListBox gallery,Library library) {
+            var search=(TextBox)shell.FindName("SearchBox");
+            var query=(TextBox)shell.FindName("CommandQuery");
+            var commands=(Grid)shell.FindName("CommandPanel");
+            var sidebar=(Border)shell.FindName("Sidebar");
+            var all=gallery.Items.Count;
+            window.Activate();
+            await WaitFor(()=>GetForegroundWindow()==new System.Windows.Interop.WindowInteropHelper(window).Handle,
+                "native shortcut tests target the actual foreground test window");
+            search.Focus();
+            search.Text="样本";
+            await WaitFor(()=>gallery.Items.Count>0 && gallery.Items.Count<all,"search query narrows gallery before sidebar shortcut",320);
+            search.Select(1,1);
+            Assert(Keyboard.FocusedElement==search,"search owns native keyboard focus before opening command palette");
+            NativeKey(0x4b,true); // Ctrl+K
+            await WaitFor(()=>commands.IsVisible && Keyboard.FocusedElement==query,"real Ctrl+K opens command palette");
+            query.Text="收起侧栏";
+            NativeKey(0x0d); // Enter
+            await WaitFor(()=>!commands.IsVisible && library.Pref("showSidebar")=="2","palette toggles sidebar via real Enter");
+            Assert(Keyboard.FocusedElement==search && search.SelectionStart==1 && search.SelectionLength==1,
+                "palette sidebar action preserves search caret and selected characters");
+            NativeKey(0x42,true); // Ctrl+B
+            await WaitFor(()=>library.Pref("showSidebar")=="1" && sidebar.ActualWidth>175,"native Ctrl+B expands sidebar");
+            Assert(Keyboard.FocusedElement==search && search.SelectionStart==1 && search.SelectionLength==1,
+                "direct shortcut preserves search caret and selected characters");
+            NativeKey(0x58); // X: real text input replaces the selected character
+            await WaitFor(()=>search.Text.Equals("样x",StringComparison.OrdinalIgnoreCase),
+                "typing immediately after sidebar toggles still edits the search field");
+            search.Clear();
+            await WaitFor(()=>gallery.Items.Count==all,"clearing search restores the gallery",320);
+            int index=Math.Min(all-2,45);
+            gallery.SelectedIndex=index;
+            var photo=gallery.SelectedItem;
+            var tiles=Descendant<Tiles>(gallery);
+            tiles.AlignIndex(index);
+            window.UpdateLayout();
+            await WaitFor(()=>gallery.ItemContainerGenerator.ContainerFromItem(photo) is ListBoxItem,"scrolled keyboard tile realized");
+            ((ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(photo)).Focus();
+            Assert(gallery.ItemContainerGenerator.ContainerFromItem(photo) is ListBoxItem focused && focused.IsKeyboardFocusWithin,
+                "scrolled tile owns keyboard focus before reflow");
+            NativeKey(0x42,true);
+            await WaitFor(()=>library.Pref("showSidebar")=="2" && gallery.IsKeyboardFocusWithin &&
+                gallery.ItemContainerGenerator.ContainerFromItem(photo) is ListBoxItem item && item.IsKeyboardFocusWithin,
+                "sidebar reflow retains the scrolled tile keyboard focus");
+            Assert(ReferenceEquals(gallery.SelectedItem,photo),"sidebar reflow preserves selected image");
+            NativeKey(0x27); // Right
+            await WaitFor(()=>gallery.SelectedIndex==index+1 &&
+                gallery.ItemContainerGenerator.ContainerFromItem(gallery.SelectedItem) is ListBoxItem right && right.IsKeyboardFocusWithin,
+                "real Right continues keyboard browsing without clicking");
+            NativeKey(0x42,true);
+            await WaitFor(()=>library.Pref("showSidebar")=="1" && gallery.IsKeyboardFocusWithin &&
+                gallery.ItemContainerGenerator.ContainerFromItem(gallery.SelectedItem) is ListBoxItem active && active.IsKeyboardFocusWithin,
+                "expansion restores the active tile focus");
+            NativeKey(0x24); // Home
+            await WaitFor(()=>gallery.SelectedIndex==0 && Descendant<Tiles>(gallery).FirstIndex==0,
+                "real Home restores the gallery at its start");
+            window.SetSelectionMode(true);
+            gallery.SelectedItems.Add(gallery.Items[1]);
+            gallery.SelectedItems.Add(gallery.Items[2]);
+            var selected=gallery.SelectedItems.Cast<Photo>().Select(x=>x.Id).OrderBy(x=>x).ToArray();
+            var independent=gallery.Items[index];
+            Descendant<Tiles>(gallery).AlignIndex(index);
+            window.UpdateLayout();
+            await WaitFor(()=>gallery.ItemContainerGenerator.ContainerFromItem(independent) is ListBoxItem,
+                "multi-select can focus a separate scrolled tile");
+            ((ListBoxItem)gallery.ItemContainerGenerator.ContainerFromItem(independent)).Focus();
+            NativeKey(0x42,true);
+            await WaitFor(()=>library.Pref("showSidebar")=="2" &&
+                gallery.ItemContainerGenerator.ContainerFromItem(independent) is ListBoxItem focus && focus.IsKeyboardFocusWithin,
+                "multi-select sidebar toggle restores the independent focused tile");
+            Assert(selected.SequenceEqual(gallery.SelectedItems.Cast<Photo>().Select(x=>x.Id).OrderBy(x=>x)),
+                "sidebar reflow does not add or remove multiselected images");
+            NativeKey(0x42,true);
+            await WaitFor(()=>library.Pref("showSidebar")=="1","multi-select toggle expands sidebar");
+            window.SetSelectionMode(false);
+            gallery.Focus();
+            NativeKey(0x24);
+            await WaitFor(()=>gallery.SelectedIndex==0 && Descendant<Tiles>(gallery).FirstIndex==0,
+                "leaving selection mode returns to initial gallery");
+        }
+
         static async Task CheckWorkspace(MainWindow window, Grid shell, ListBox gallery, Library library) {
             var sidebar = (Border)shell.FindName("Sidebar");
             var bar = (Grid)shell.FindName("TopBar");
@@ -2048,6 +2140,24 @@ namespace FrameShelf {
                     "rapid expand while collapsing reaches the newest layout");
                 Assert(widthChanges<=2,"sidebar motion changes virtualized gallery layout at most once per toggle");
                 Console.WriteLine("Sidebar composition sample: renders="+renders+" layout-width-changes="+widthChanges);
+                // A disappearing target must clear its highlight, not leave the old row selected.
+                var testLayer=new Canvas {Width=120,Height=80};
+                var testTarget=new Border {Width=100,Height=32};
+                testLayer.Children.Add(testTarget);
+                var host=(Canvas)shell.FindName("SidebarMotionLayer");
+                host.Children.Add(testLayer);
+                var testRail=new MotionRail(testLayer,true);
+                try {
+                    window.UpdateLayout();
+                    testRail.Select("visible",testTarget);
+                    await WaitFor(()=>testRail.Pill.IsVisible,"motion rail highlights a valid target");
+                    testRail.Select("missing",null);
+                    Assert(!testRail.Pill.IsVisible && testRail.Destination.IsEmpty,"invalid selection clears the prior highlight");
+                    testRail.Select("visible",testTarget);
+                    await WaitFor(()=>testRail.Pill.IsVisible,"returning target restores the highlight");
+                    testTarget.Visibility=Visibility.Collapsed;
+                    await WaitFor(()=>!testRail.Pill.IsVisible,"hidden target clears highlight during layout");
+                } finally {testRail.Detach();host.Children.Remove(testLayer);}
                 var hover=new Border {Opacity=0};
                 var rail=(Canvas)shell.FindName("SidebarMotionLayer");rail.Children.Add(hover);
                 try {

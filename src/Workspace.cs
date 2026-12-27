@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Collections.Generic;
 using System.Windows.Media;
+using System.Windows.Input;
 
 namespace FrameShelf {
     // The clip follows virtualized cells and DPI changes without bitmap masks.
@@ -56,11 +57,11 @@ namespace FrameShelf {
             Bind("ThumbnailLayoutButton", OpenThumbnailLayoutMenu);
             workspace.SizeChanged += (s,e)=> Find<Button>("ThumbnailLayoutButton").Visibility=
                 workspace.ActualWidth>=670?Visibility.Visible:Visibility.Collapsed;
-            Bind("HidePanel", () => TogglePanel());
+            Bind("HidePanel", TogglePanelFromButton);
             var sidebarMenu=new ContextMenu();
             AddMenuItem(sidebarMenu,"完全隐藏侧栏",()=>{ SetPanelMode(0);library.SetPref("showSidebar","0");Find<Button>("ShowPanel").Focus(); });
             Find<Button>("HidePanel").ContextMenu=sidebarMenu;
-            Bind("ShowPanel", () => TogglePanel());
+            Bind("ShowPanel", TogglePanelFromButton);
             ConfigureCommands();
             ConfigureFavoriteNotice();
             bool? wasNarrow = null;
@@ -252,11 +253,36 @@ namespace FrameShelf {
                 if(mode!=0) Motion.Fade(Find<StackPanel>("SidebarTop"),.87,180);
             }
         }
-        void TogglePanel() {
+        // Keyboard and command-palette shortcuts should never steal a search caret
+        // or interrupt keyboard browsing. Only a direct sidebar button action owns
+        // the toggle's focus. A virtualized tile may be recreated during reflow.
+        void TogglePanelFromButton() => TogglePanelCore(true);
+        void TogglePanel() => TogglePanelCore(false);
+        void TogglePanelCore(bool direct) {
+            var previous=Keyboard.FocusedElement as UIElement;
+            bool browsing=!direct && gallery.IsKeyboardFocusWithin;
+            var focusedPhoto=browsing ? (SelectionActive ? PhotoAt(previous) : gallery.SelectedItem as Photo) : null;
             int mode=sidebarMode==1?2:1;
             SetPanelMode(mode);
-            Find<Button>("HidePanel").Focus();
             library.SetPref("showSidebar",mode.ToString());
+            if(focusedPhoto!=null && gallery.Items.Contains(focusedPhoto)) {
+                // Complete one reflow before restoring focus. A detached container
+                // can otherwise leave focus outside the gallery before a deferred
+                // callback, and a second shortcut can overtake that callback.
+                ++galleryScrollVersion;
+                gallery.UpdateLayout();
+                var tiles=Descendant<Tiles>(gallery);
+                int index=gallery.Items.IndexOf(focusedPhoto);
+                if(tiles!=null) tiles.RevealIndex(index);
+                else gallery.ScrollIntoView(focusedPhoto);
+                gallery.UpdateLayout();
+                var tile=gallery.ItemContainerGenerator.ContainerFromItem(focusedPhoto) as ListBoxItem;
+                if(tile==null || !tile.Focus()) gallery.Focus();
+            } else if(browsing) {
+                gallery.Focus();
+            } else if(direct || previous==null || !previous.IsVisible || !previous.IsEnabled) {
+                Find<Button>("HidePanel").Focus();
+            }
         }
     }
 }
