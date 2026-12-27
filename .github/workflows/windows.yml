@@ -48,6 +48,13 @@ jobs:
           $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
           & $smoke $fixtures (Join-Path $PWD 'prototype\art') --measure-idle-scan
           exit $LASTEXITCODE
+      - name: Measure actual WPF thumbnail viewport and scroll
+        if: github.head_ref == 'codex/frameshelf-thumbnail-viewport-bench' || github.ref_name == 'codex/frameshelf-thumbnail-viewport-bench'
+        run: |
+          $smoke = Join-Path $PWD 'out\smoke\FrameShelf.exe'
+          $fixtures = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N'))
+          & $smoke $fixtures (Join-Path $PWD 'prototype\art') --measure-thumbnail-viewport
+          exit $LASTEXITCODE
       - name: Upload tested Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
