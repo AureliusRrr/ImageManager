@@ -342,19 +342,7 @@ namespace FrameShelf {
             Theme.Nav(Find<Button>("RecentButton"), Theme.Clock, "最近添加", page == Recent, counts[0], slide:true);
             Theme.Nav(Find<Button>("FavoritesButton"), Theme.Heart, "我的收藏", page == Favorites, counts[1], slide:true);
 
-            albumNav.Children.Clear();
-            Button active = page == Recent ? Find<Button>("RecentButton") : page == Favorites ? Find<Button>("FavoritesButton") : null;
-            foreach (var a in albums) {
-                var button = new Button { Margin = new Thickness(0, 0, 0, 3) };
-                Theme.Nav(button, Theme.Album, a[1], page == a[0], a[2], slide:true);
-                if (page == a[0]) active = button;
-                button.Click += (s, e) => ReportErrors(() => Navigate(a[0]));
-                button.ContextMenu = new ContextMenu();
-                AddMenuItem(button.ContextMenu, "重命名…", () => EditAlbum(a));
-                AddMenuItem(button.ContextMenu, "删除收藏夹…", () => DeleteAlbum(a));
-                albumNav.Children.Add(button);
-            }
-            sidebarRail?.Select(page,active);
+            ReconcileAlbums(albums);
         }
 
         void ConfigureGalleryQuery() {
@@ -541,7 +529,10 @@ namespace FrameShelf {
             toggle.ToolTip = active ? "退出多选 (Esc)" : "多选图库中的图片";
 
             AutomationProperties.SetName(toggle, active ? "完成选择" : "选择图片");
-            Find<StackPanel>("BatchActions").Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            var batch=Find<StackPanel>("BatchActions");
+            batch.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            if(active) Motion.Present(batch,5);
+            Motion.Pulse(toggle);
             UpdateGalleryCount();
             if (active && IsActive) gallery.Focus();
         }

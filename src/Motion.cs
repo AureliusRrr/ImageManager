@@ -20,25 +20,69 @@ namespace FrameShelf {
                 FillBehavior = FillBehavior.Stop
             };
         }
-        internal static void Fade(FrameworkElement element, double from = .78, int milliseconds = 165) {
-            element.BeginAnimation(UIElement.OpacityProperty, null);
-            element.Opacity = 1;
-            if (Enabled) element.BeginAnimation(UIElement.OpacityProperty, Ease(from,1,milliseconds));
+        static void Tween(FrameworkElement element,DependencyProperty property,double value,int milliseconds) {
+            double current=(double)element.GetValue(property);
+            element.BeginAnimation(property,null);
+            element.SetValue(property,value);
+            if(Enabled && element.IsVisible && Math.Abs(current-value)>.015)
+                element.BeginAnimation(property,Ease(current,value,milliseconds),HandoffBehavior.SnapshotAndReplace);
         }
-        internal static void Present(FrameworkElement element, double offset = 8) {
-            // These surfaces own their render transform; the actual image keeps its pan/zoom transform.
+        internal static void Fade(FrameworkElement element, double from = .78, int milliseconds = 165) {
+            double previous=element.Opacity;
+            bool interrupted=element.HasAnimatedProperties;
             element.BeginAnimation(UIElement.OpacityProperty, null);
             element.Opacity = 1;
-            var translate = element.RenderTransform as TranslateTransform;
-            if (translate == null || translate.IsFrozen) {
-                translate = new TranslateTransform();
-                element.RenderTransform = translate;
+            if (Enabled) element.BeginAnimation(UIElement.OpacityProperty, Ease(interrupted?Math.Min(previous,.98):from,1,milliseconds));
+        }
+        static TranslateTransform Translation(FrameworkElement element) {
+            var translate=element.RenderTransform as TranslateTransform;
+            if(translate==null || translate.IsFrozen) {translate=new TranslateTransform();element.RenderTransform=translate;}
+            return translate;
+        }
+        internal static void Present(FrameworkElement element,double offset=8) {
+            var translate=Translation(element);
+            double from=translate.HasAnimatedProperties && Math.Abs(translate.Y)>.1?translate.Y:offset;
+            translate.BeginAnimation(TranslateTransform.YProperty,null);
+            translate.Y=0;
+            if(!Enabled) {element.BeginAnimation(UIElement.OpacityProperty,null);element.Opacity=1;return;}
+            Fade(element,.88,190);
+            translate.BeginAnimation(TranslateTransform.YProperty,Ease(from,0,240),HandoffBehavior.SnapshotAndReplace);
+        }
+        // Layout settles once; only a render transform moves the new workspace.
+        // Rapid reversals continue from the current rendered position and never
+        // animate the width/measure of a virtualized photo grid per frame.
+        internal static void Reposition(FrameworkElement element,double delta) {
+            var t=Translation(element);
+            double from=t.X+delta;
+            t.BeginAnimation(TranslateTransform.XProperty,null);t.X=0;
+            if(Enabled && Math.Abs(from)>.5)t.BeginAnimation(TranslateTransform.XProperty,Ease(from,0,270),HandoffBehavior.SnapshotAndReplace);
+        }
+        internal static void Pulse(FrameworkElement element) {
+            if(!Enabled)return;
+            var scale=element.RenderTransform as ScaleTransform;
+            if(scale==null || scale.IsFrozen) {scale=new ScaleTransform(1,1);element.RenderTransform=scale;element.RenderTransformOrigin=new Point(.5,.5);}
+            foreach(var prop in new[]{ScaleTransform.ScaleXProperty,ScaleTransform.ScaleYProperty}) {
+                scale.BeginAnimation(prop,null);scale.SetValue(prop,1d);
+                scale.BeginAnimation(prop,Ease(.96,1,175),HandoffBehavior.SnapshotAndReplace);
             }
-            translate.BeginAnimation(TranslateTransform.YProperty, null);
-            translate.Y = 0;
-            if (!Enabled) return;
-            element.BeginAnimation(UIElement.OpacityProperty, Ease(.82,1,180));
-            translate.BeginAnimation(TranslateTransform.YProperty, Ease(offset,0,210));
+        }
+        public static readonly DependencyProperty OpacityTargetProperty=DependencyProperty.RegisterAttached(
+            "OpacityTarget",typeof(double),typeof(Motion),new PropertyMetadata(0d,(d,e)=>{
+                if(d is FrameworkElement element) Tween(element,UIElement.OpacityProperty,(double)e.NewValue,135);
+            }));
+        public static void SetOpacityTarget(DependencyObject element,double value)=>element.SetValue(OpacityTargetProperty,value);
+        public static double GetOpacityTarget(DependencyObject element)=>(double)element.GetValue(OpacityTargetProperty);
+        public static readonly DependencyProperty RevealProperty=DependencyProperty.RegisterAttached(
+            "Reveal",typeof(bool),typeof(Motion),new PropertyMetadata(false,(d,e)=>{
+                if(!(d is FrameworkElement element))return;
+                element.IsVisibleChanged-=RevealChanged;
+                if((bool)e.NewValue) element.IsVisibleChanged+=RevealChanged;
+            }));
+        public static void SetReveal(DependencyObject element,bool value)=>element.SetValue(RevealProperty,value);
+        public static bool GetReveal(DependencyObject element)=>(bool)element.GetValue(RevealProperty);
+        static void RevealChanged(object sender,DependencyPropertyChangedEventArgs e) {
+            var element=(FrameworkElement)sender;
+            if((bool)e.NewValue && element.IsLoaded) Fade(element,.25,150);
         }
         static Motion() {
             EventManager.RegisterClassHandler(typeof(ContextMenu), ContextMenu.OpenedEvent,
@@ -115,7 +159,7 @@ namespace FrameShelf {
             transform.BeginAnimation(property,null);
             transform.SetValue(property,value);
             if(animate && Enabled && Math.Abs(current-value)>.5)
-                transform.BeginAnimation(property,Ease(current,value,280),HandoffBehavior.SnapshotAndReplace);
+                transform.BeginAnimation(property,Ease(current,value,245),HandoffBehavior.SnapshotAndReplace);
         }
     }
 

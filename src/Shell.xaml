@@ -38,18 +38,19 @@
           <ControlTemplate TargetType="ListBoxItem">
             <Grid Margin="3,3,11,12">
               <Border x:Name="Surface" CornerRadius="11" Margin="-3" Background="Transparent"/>
+              <Border x:Name="TileHover" CornerRadius="11" Margin="-3" Background="{DynamicResource Hover}" Opacity="0" IsHitTestVisible="False"/>
               <ContentPresenter/>
-              <Border x:Name="SelectionBadge" Visibility="Collapsed" IsHitTestVisible="False" HorizontalAlignment="Left"
+              <Border x:Name="SelectionBadge" f:Motion.Reveal="True" Visibility="Collapsed" IsHitTestVisible="False" HorizontalAlignment="Left"
                       VerticalAlignment="Top" Margin="9" Width="22" Height="22" CornerRadius="11"
                       Background="{DynamicResource Surface}" BorderBrush="{DynamicResource MenuEdge}" BorderThickness="1">
-                <TextBlock x:Name="SelectionCheck" Visibility="Collapsed" Text="&#xE73E;" FontFamily="{StaticResource IconFont}"
+                <TextBlock x:Name="SelectionCheck" f:Motion.Reveal="True" Visibility="Collapsed" Text="&#xE73E;" FontFamily="{StaticResource IconFont}"
                            FontSize="13" Foreground="{DynamicResource OnAccent}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
               </Border>
               <Border x:Name="Outline" Margin="-3" IsHitTestVisible="False" CornerRadius="12" BorderThickness="1"/>
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
-                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Hover}"/>
+                <Setter TargetName="TileHover" Property="f:Motion.OpacityTarget" Value=".75"/>
                 <Setter TargetName="Outline" Property="BorderBrush" Value="{DynamicResource Edge}"/>
               </Trigger>
               <Trigger Property="IsSelected" Value="True">
@@ -101,7 +102,7 @@
                   AutomationProperties.Name="加入收藏" Cursor="Hand" Focusable="False" Margin="8" Width="29" Height="29" MinHeight="0">
             <Button.Template>
               <ControlTemplate TargetType="Button">
-                <Border Background="{TemplateBinding Background}" CornerRadius="15">
+                <Border Background="{TemplateBinding Background}" CornerRadius="15" f:Motion.Reveal="True">
                   <Canvas Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Path x:Name="HeartShape" Data="M10,16.6 C8,15 2.5,11 2.5,7 C2.5,2.6 7.6,1.7 10,5.3 C12.4,1.7 17.5,2.6 17.5,7 C17.5,11 12,15 10,16.6Z"
                           StrokeThickness="1.5" StrokeLineJoin="Round" Stroke="{TemplateBinding Foreground}"/>
@@ -120,7 +121,7 @@
               </ControlTemplate>
             </Button.Template>
           </Button>
-          <Border x:Name="SelectedFavorite" Visibility="Collapsed" Background="{DynamicResource FavoriteBadge}"
+          <Border x:Name="SelectedFavorite" f:Motion.Reveal="True" Visibility="Collapsed" Background="{DynamicResource FavoriteBadge}"
                   IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
                   CornerRadius="12" Margin="8" Width="24" Height="24">
             <TextBlock Text="&#xEB52;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{DynamicResource FavoriteBadgeInk}"
@@ -175,13 +176,13 @@
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="ListBoxItem">
-            <Border x:Name="Frame" Margin="0,0,7,0" Padding="2" CornerRadius="12" BorderThickness="2" BorderBrush="Transparent" Opacity="0.72">
+            <Border x:Name="Frame" Margin="0,0,7,0" Padding="2" CornerRadius="12" BorderThickness="2" BorderBrush="Transparent" Opacity="0.72" f:Motion.OpacityTarget=".72">
               <ContentPresenter/>
             </Border>
             <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="Opacity" Value="1"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="f:Motion.OpacityTarget" Value="1"/></Trigger>
               <Trigger Property="IsSelected" Value="True">
-                <Setter TargetName="Frame" Property="Opacity" Value="1"/>
+                <Setter TargetName="Frame" Property="f:Motion.OpacityTarget" Value="1"/>
                 <Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource ViewerAccent}"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
@@ -199,40 +200,47 @@
     </DataTemplate>
   </Grid.Resources>
 
-  <Grid x:Name="LibraryPage">
+  <Grid x:Name="LibraryPage" ClipToBounds="True">
     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-    <Border x:Name="Sidebar" Width="218" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,1,0" Padding="10,13,10,12">
+    <Border x:Name="Sidebar" Width="246" Panel.ZIndex="2" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,1,0" Padding="11,15,11,13">
       <Grid ClipToBounds="True">
         <Canvas x:Name="SidebarMotionLayer" IsHitTestVisible="False" ClipToBounds="True"/>
         <DockPanel>
-        <StackPanel DockPanel.Dock="Top">
-          <DockPanel Margin="10,0,0,19">
-            <Button x:Name="HidePanel" Style="{StaticResource PanelButton}" Content="收起侧栏" DockPanel.Dock="Right"
-                    ToolTip="收起侧栏 (Ctrl+B)" AutomationProperties.Name="收起侧栏"/>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-              <Image x:Name="BrandIcon" Width="28" Height="28" RenderOptions.BitmapScalingMode="HighQuality"/>
-              <TextBlock Text="帧集" FontSize="17" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center"/>
-              <TextBlock x:Name="Wordmark" Text="FrameShelf" FontSize="12" Foreground="{DynamicResource Muted}" Margin="7,3,0,0" VerticalAlignment="Center"/>
-            </StackPanel>
-          </DockPanel>
-          <Button x:Name="BrowseFile" Command="ApplicationCommands.Open" Style="{StaticResource NavigationButton}"/>
-          <Button x:Name="QuickActions" Style="{StaticResource NavigationButton}" Margin="0,2,0,0"/>
-          <Button x:Name="RecentButton" Style="{StaticResource NavigationButton}" Margin="0,2,0,0"/>
-          <Button x:Name="FavoritesButton" Style="{StaticResource NavigationButton}" Margin="0,2,0,0"/>
-          <DockPanel Margin="12,19,2,3">
-            <Button x:Name="NewAlbum" Style="{StaticResource QuietButton}" DockPanel.Dock="Right" ToolTip="新建收藏夹"
-                    Width="28" Height="28" MinHeight="0" Padding="0" AutomationProperties.Name="新建收藏夹">
-              <Canvas Width="16" Height="16"><Path Style="{StaticResource Line}" Data="M2,8 H14 M8,2 V14"/></Canvas>
-            </Button>
-            <TextBlock Text="收藏夹" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" FontSize="13"/>
-          </DockPanel>
-        </StackPanel>
-        <StackPanel DockPanel.Dock="Bottom">
-          <Button x:Name="UpdateNotice" Visibility="Collapsed" Margin="0,0,0,6"/>
-          <Button x:Name="LibrarySources" Style="{StaticResource NavigationButton}"/>
-          <Button x:Name="SettingsButton" Style="{StaticResource NavigationButton}"/>
-        </StackPanel>
-        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="AlbumNav"/></ScrollViewer>
+          <StackPanel DockPanel.Dock="Top" x:Name="SidebarTop">
+            <Grid x:Name="SidebarHeader" Margin="5,0,0,18" Height="48">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel x:Name="BrandLockup" Orientation="Horizontal" VerticalAlignment="Center">
+                <Image x:Name="BrandIcon" Width="32" Height="32" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Text="帧集" FontSize="18" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="Wordmark" Text="FrameShelf" FontSize="10" Foreground="{DynamicResource Muted}"/>
+                </StackPanel>
+              </StackPanel>
+              <Button Grid.Column="1" x:Name="HidePanel" Style="{StaticResource PanelButton}" Content="折叠侧栏" ToolTip="折叠侧栏 (Ctrl+B)" AutomationProperties.Name="折叠侧栏"/>
+            </Grid>
+            <TextBlock x:Name="LibraryHeading" Text="图库" Margin="12,0,0,5" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
+            <Button x:Name="RecentButton" Style="{StaticResource NavigationButton}" Margin="0,1,0,3"/>
+            <Button x:Name="FavoritesButton" Style="{StaticResource NavigationButton}" Margin="0,0,0,4"/>
+            <Border x:Name="SidebarDivider" Height="1" Background="{DynamicResource Edge}" Margin="9,12,9,12"/>
+            <TextBlock x:Name="ActionsHeading" Text="快捷操作" Margin="12,0,0,5" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
+            <Button x:Name="BrowseFile" Command="ApplicationCommands.Open" Style="{StaticResource NavigationButton}" Margin="0,0,0,3"/>
+            <Button x:Name="QuickActions" Style="{StaticResource NavigationButton}" Margin="0,0,0,4"/>
+            <DockPanel x:Name="AlbumHeading" Margin="12,20,1,3">
+              <Button x:Name="NewAlbum" Style="{StaticResource QuietButton}" DockPanel.Dock="Right" ToolTip="新建收藏夹"
+                      Width="28" Height="28" MinHeight="0" Padding="0" AutomationProperties.Name="新建收藏夹">
+                <Canvas Width="16" Height="16"><Path Style="{StaticResource Line}" Data="M2,8 H14 M8,2 V14"/></Canvas>
+              </Button>
+              <TextBlock Text="我的收藏夹" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" FontSize="11" FontWeight="SemiBold"/>
+            </DockPanel>
+            <Button x:Name="AlbumFlyout" Style="{StaticResource SlidingNavigationButton}" Visibility="Collapsed" Margin="0,10,0,3"/>
+          </StackPanel>
+          <StackPanel DockPanel.Dock="Bottom" x:Name="SidebarBottom">
+            <Border Height="1" Background="{DynamicResource Edge}" Margin="8,8,8,9"/>
+            <Button x:Name="UpdateNotice" Visibility="Collapsed" Margin="0,0,0,6"/>
+            <Button x:Name="LibrarySources" Style="{StaticResource NavigationButton}" Margin="0,0,0,3"/>
+            <Button x:Name="SettingsButton" Style="{StaticResource NavigationButton}"/>
+          </StackPanel>
+          <ScrollViewer x:Name="AlbumScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="AlbumNav"/></ScrollViewer>
         </DockPanel>
       </Grid>
     </Border>
@@ -544,7 +552,7 @@
   </Grid>
   <Grid x:Name="CommandPanel" Visibility="Collapsed" Panel.ZIndex="30" Background="#55000000"
         KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
-    <Border VerticalAlignment="Center" MaxWidth="540" Margin="30,16" Background="{DynamicResource Surface}" CornerRadius="16"
+    <Border x:Name="CommandSurface" VerticalAlignment="Center" MaxWidth="540" Margin="30,16" Background="{DynamicResource Surface}" CornerRadius="16"
             BorderThickness="1" BorderBrush="{DynamicResource MenuEdge}" Effect="{DynamicResource MenuShadow}">
       <StackPanel>
         <DockPanel Margin="17,10,12,10">

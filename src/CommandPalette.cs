@@ -52,7 +52,7 @@ namespace FrameShelf {
         void OpenCommands() {
             if (position >= 0 || !CanOpenImage || exportingFiles) return;
             var only = Find<CheckBox>("PhotosOnly");
-            bool hasSidebar = Find<Border>("Sidebar").IsVisible;
+            bool hasSidebar = sidebarMode==1;
             actions = new List<QuickAction> {
                 new QuickAction(Theme.Photo, "打开图片", "Ctrl+O", OpenImage),
                 new QuickAction("M14.5,8.5 A6,6 0 1 1 2.5,8.5 A6,6 0 1 1 14.5,8.5 M13,13 L18,18",
@@ -75,6 +75,7 @@ namespace FrameShelf {
             priorFocus = Keyboard.FocusedElement;
             FilterCommands();
             commandPanel.Visibility = Visibility.Visible;
+            Motion.Present(Find<Border>("CommandSurface"),10);
             // Keep the underlying gallery painted in its active theme. Keyboard navigation
             // cycles within the overlay and HandleKeys routes shortcuts here while open.
             Find<Grid>("LibraryPage").IsHitTestVisible = false;

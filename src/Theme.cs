@@ -57,7 +57,7 @@ namespace FrameShelf {
             var resources = Application.Current.Resources;
             // Keep the canvas neutral so the photographs carry the color.
             Set(resources, "Base", "#FFFFFF", "#1C1C1C");
-            Set(resources, "Side", "#F6F6F6", "#151515");
+            Set(resources, "Side", "#F3F5F8", "#15191F");
             Set(resources, "Surface", "#FFFFFF", "#292929");
             Set(resources, "Ink", "#202020", "#F2F2F2");
             Set(resources, "Muted", "#676767", "#ACACAC");
@@ -198,28 +198,44 @@ namespace FrameShelf {
             return canvas;
         }
 
-        public static void Nav(Button button, string glyph, string label, bool selected, string suffix = null, bool slide = false) {
-            var row = new DockPanel();
-            var icon = Icon(glyph);
-            icon.Margin = new Thickness(0, 0, 10, 0);
-            DockPanel.SetDock(icon, Dock.Left);
-            row.Children.Add(icon);
-            if (suffix != null) {
-                var count = new TextBlock { Text = suffix, FontSize = 12, Margin = new Thickness(5,0,0,0),
-                    VerticalAlignment = VerticalAlignment.Center };
-                count.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                DockPanel.SetDock(count, Dock.Right);
-                row.Children.Add(count);
+        sealed class NavContent : Grid {
+            internal readonly FrameworkElement Symbol;
+            internal readonly TextBlock Label = new TextBlock { FontSize=13.5, TextTrimming=TextTrimming.CharacterEllipsis, VerticalAlignment=VerticalAlignment.Center };
+            internal readonly TextBlock Suffix = new TextBlock { FontSize=11, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(6,0,0,0) };
+            internal readonly Border Badge;
+            internal readonly string Glyph;
+            internal NavContent(string glyph) {
+                Glyph=glyph;
+                ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
+                ColumnDefinitions.Add(new ColumnDefinition());
+                ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
+                Symbol=Icon(glyph); Symbol.Margin=new Thickness(0,0,11,0);
+                Children.Add(Symbol); SetColumn(Label,1); Children.Add(Label);
+                Suffix.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+                Badge=new Border { CornerRadius=new CornerRadius(6), Padding=new Thickness(5,2,5,2), Child=Suffix };
+                Badge.SetResourceReference(Border.BackgroundProperty,"Well");
+                SetColumn(Badge,2); Children.Add(Badge);
             }
-            row.Children.Add(new TextBlock {
-                Text = label, FontSize = 14, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
-                FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal
-            });
-            button.Style = (Style)Application.Current.FindResource(slide ? "SlidingNavigationButton" : "NavigationButton");
-            button.SetValue(Selector.IsSelectedProperty, selected);
-            AutomationProperties.SetName(button, label);
-            button.Content = row;
-            button.ToolTip = label;
+            internal void Compact(bool compact) {
+                HorizontalAlignment=compact?HorizontalAlignment.Center:HorizontalAlignment.Stretch;
+                Symbol.Margin=compact?new Thickness(0):new Thickness(0,0,11,0);
+                Label.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+                Badge.Visibility=compact || string.IsNullOrEmpty(Suffix.Text)?Visibility.Collapsed:Visibility.Visible;
+            }
+        }
+        internal static void SetNavCompact(Button button,bool compact) { if(button.Content is NavContent content) content.Compact(compact); }
+        public static void Nav(Button button, string glyph, string label, bool selected, string suffix = null, bool slide = false) {
+            var content=button.Content as NavContent;
+            if(content==null || content.Glyph!=glyph) { content=new NavContent(glyph);button.Content=content; }
+            content.Label.Text=label;
+            content.Label.FontWeight=selected?FontWeights.SemiBold:FontWeights.Normal;
+            content.Suffix.Text=suffix??"";
+            content.Compact(false);
+            var style=(Style)Application.Current.FindResource(slide?"SlidingNavigationButton":"NavigationButton");
+            if(!ReferenceEquals(button.Style,style)) button.Style=style;
+            button.SetValue(Selector.IsSelectedProperty,selected);
+            AutomationProperties.SetName(button,label);
+            button.ToolTip=label;
         }
     }
 }
