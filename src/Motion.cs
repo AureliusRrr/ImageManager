@@ -188,9 +188,9 @@ namespace FrameShelf {
             }
             Canvas.SetLeft(pill,0);Canvas.SetTop(pill,0);layer.Children.Add(pill);
             layer.LayoutUpdated+=OnLayout;
-            layer.IsVisibleChanged+=(s,e)=>{if(!layer.IsVisible) Hide(); else Update();};
+            layer.IsVisibleChanged+=OnVisibility;
         }
-        internal void Detach(){layer.LayoutUpdated-=OnLayout;layer.Children.Remove(pill);}
+        internal void Detach(){layer.LayoutUpdated-=OnLayout;layer.IsVisibleChanged-=OnVisibility;Hide();layer.Children.Remove(pill);}
         internal void Select(string next,FrameworkElement element) {
             pending = pending || (positioned && key != next);
             key=next; target=element;
@@ -198,6 +198,7 @@ namespace FrameShelf {
             Update();
         }
         void OnLayout(object sender,EventArgs e) { Update(); }
+        void OnVisibility(object sender,DependencyPropertyChangedEventArgs e) { if(!layer.IsVisible) Hide(); else Update(); }
         void Hide() {
             if (!positioned && pill.Visibility==Visibility.Collapsed && destination.IsEmpty) return;
             pill.Visibility=Visibility.Collapsed;
@@ -206,7 +207,8 @@ namespace FrameShelf {
             translation.BeginAnimation(TranslateTransform.YProperty,null);
         }
         void Update() {
-            if (target==null || !target.IsVisible || !layer.IsVisible || target.ActualWidth<=0 || target.ActualHeight<=0) return;
+            if (target==null || !target.IsVisible || !layer.IsVisible) {Hide();return;}
+            if(target.ActualWidth<=0 || target.ActualHeight<=0)return;
             Rect rect;
             try {
                 rect=target.TransformToVisual(layer).TransformBounds(new Rect(target.RenderSize));
@@ -220,7 +222,7 @@ namespace FrameShelf {
                     }
                     ancestor=VisualTreeHelper.GetParent(ancestor);
                 }
-            } catch(InvalidOperationException){return;}
+            } catch(InvalidOperationException){Hide();return;}
             if(rect.IsEmpty || rect.Left<-.5 || rect.Top<-.5 || rect.Right>layer.ActualWidth+1 || rect.Bottom>layer.ActualHeight+1) {Hide();return;}
             // WPF can report fractional changes on repeated layout passes. Do not
             // invalidate measure or replace animation clocks for subpixel jitter.
