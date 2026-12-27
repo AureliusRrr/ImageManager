@@ -334,7 +334,7 @@ namespace FrameShelf {
             if (page != Recent && page != Favorites && album == null) page = Recent;
             displayedRevision = library.GalleryRevision;
             pagePhotos = library.List(page);
-            ApplyGalleryQuery(anchor, retainSelection);
+            ApplyGalleryQuery(anchor, retainSelection, preserveDuplicateReveal: true);
             Find<TextBlock>("TitleText").Text = album != null ? album[1] : page == Favorites ? "我的收藏" : "最近添加";
             var counts = page == Recent ? new[] { pagePhotos.Count.ToString(), pagePhotos.Count(p => p.Favorite).ToString() }
                 : library.GalleryCounts();
@@ -409,13 +409,20 @@ namespace FrameShelf {
         CancellationTokenSource duplicateRequest;
         DuplicateSearch duplicates;
         string pendingDuplicateReveal;
+        string duplicateQueryPage, duplicateQueryText;
 
-        void ApplyGalleryQuery(string anchor = null, bool retainSelection = true) {
+        void ApplyGalleryQuery(string anchor = null, bool retainSelection = true, bool preserveDuplicateReveal = false) {
             searchDelay.Stop();
             var availability = (FileAvailability)filterFiles.SelectedIndex;
             bool filtered = !string.IsNullOrWhiteSpace(searchBox.Text) || availability != FileAvailability.All;
             duplicateRequest?.Cancel();
-            pendingDuplicateReveal = null;
+            // A background refresh can restart an in-flight duplicate comparison just as
+            // the viewer returns. Keep its requested reveal only for the same query.
+            if (!preserveDuplicateReveal || availability != FileAvailability.Duplicates ||
+                duplicateQueryPage != page || duplicateQueryText != searchBox.Text)
+                pendingDuplicateReveal = null;
+            duplicateQueryPage = page;
+            duplicateQueryText = searchBox.Text;
             var previousReview = duplicates;
             duplicates = null;
             var result = GalleryQuery.Apply(pagePhotos, searchBox.Text, (GallerySort)sortPhotos.SelectedIndex, availability);
@@ -443,7 +450,7 @@ namespace FrameShelf {
                 try {
                     var found = await Task.Run(() => DuplicateSearch.Run(candidates, token, progress,
                         library.AmbiguousFileIdentities()), token);
-                    if (token.IsCancellationRequested || closing) return;
+                    if (token.IsCancellationRequested || closing || request != duplicateRequest) return;
                     duplicates = found;
                     // A changed group or favorite invalidates any checks made against the old review.
                     if (SelectionActive && selected.Count > 0 && !found.SameReview(previousReview)) selected.Clear();

@@ -1337,12 +1337,14 @@ namespace FrameShelf {
             order.SelectedIndex = (int)GallerySort.Name;
             await WaitFor(() => gallery.Items.Cast<Photo>().Take(firstGroup.Length).Select(p => p.Id).SequenceEqual(firstGroup),
                 "name sorting keeps duplicate groups together in logical order");
+            // The viewer owns a snapshot of the result. A background comparison may
+            // temporarily clear the hidden gallery while the viewer remains open.
+            var lastCopy = (Photo)gallery.Items[gallery.Items.Count - 1];
             gallery.SelectedIndex = 0;
             Press(gallery, Key.Enter);
             var duplicateImage = (Image)shell.FindName("FullImage");
             await WaitFor(() => duplicateImage.Source != null, "duplicate opens in viewer");
             Press(gallery, Key.End);
-            var lastCopy = (Photo)gallery.Items[gallery.Items.Count - 1];
             await WaitFor(() => duplicateImage.Source != null && ((TextBlock)shell.FindName("ImageName")).Text == lastCopy.Name,
                 "duplicate viewer follows grouped order");
             string temporaryAlbum = library.AddAlbum("触发图库更新");
@@ -1353,8 +1355,8 @@ namespace FrameShelf {
                 "after a duplicate rescan the last viewed copy is selected and visible");
             order.SelectedIndex = (int)GallerySort.Newest;
             search.Text = "name:sample ext:png";
-            await WaitFor(() => ((TextBlock)shell.FindName("EmptyTitle")).Text == "未找到重复图片",
-                "unique file shows a dedicated empty result");
+            await WaitFor(() => gallery.Items.Count == 0 && ((TextBlock)shell.FindName("EmptyTitle")).Text == "未找到重复图片",
+                "unique file shows a dedicated empty result", attempts: 400);
             Click((Button)shell.FindName("ResetFilters"));
             await WaitFor(() => gallery.Items.Count == total && gallery.Items.Cast<Photo>().All(p => p.DuplicateGroup == 0),
                 "clearing duplicates restores the full gallery and its original labels");
