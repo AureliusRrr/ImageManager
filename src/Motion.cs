@@ -155,6 +155,7 @@ namespace FrameShelf {
         }
         void OnLayout(object sender,EventArgs e) { Update(); }
         void Hide() {
+            if (!positioned && pill.Visibility==Visibility.Collapsed && destination.IsEmpty) return;
             pill.Visibility=Visibility.Collapsed;
             positioned=false;pending=false;destination=Rect.Empty;
             translation.BeginAnimation(TranslateTransform.XProperty,null);
@@ -177,7 +178,10 @@ namespace FrameShelf {
                 }
             } catch(InvalidOperationException){return;}
             if(rect.IsEmpty || rect.Left<-.5 || rect.Top<-.5 || rect.Right>layer.ActualWidth+1 || rect.Bottom>layer.ActualHeight+1) {Hide();return;}
-            if(destination==rect && positioned) {pending=false;return;}
+            // WPF can report fractional changes on repeated layout passes. Do not
+            // invalidate measure or replace animation clocks for subpixel jitter.
+            if(positioned && Math.Abs(destination.X-rect.X)<.25 && Math.Abs(destination.Y-rect.Y)<.25 &&
+                Math.Abs(destination.Width-rect.Width)<.25 && Math.Abs(destination.Height-rect.Height)<.25) {pending=false;return;}
             bool animate=positioned&&pending;
             destination=rect;
             pill.Width=rect.Width;pill.Height=rect.Height;

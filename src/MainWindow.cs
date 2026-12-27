@@ -27,7 +27,8 @@ namespace FrameShelf {
         readonly ListBox film;
         readonly TextBox searchBox;
         readonly ComboBox sortPhotos, filterFiles;
-        readonly DispatcherTimer searchDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+        // Search intent must not be starved by layout/render work after closing the viewer.
+        readonly DispatcherTimer searchDelay = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(160) };
         readonly StackPanel albumNav;
         MotionRail sidebarRail;
         readonly Grid stage;
