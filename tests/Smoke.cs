@@ -903,6 +903,9 @@ namespace FrameShelf {
                         var gallery=(ListBox)((Grid)window.Content).FindName("Gallery");
                         await WaitFor(()=>Descendant<Tiles>(gallery)!=null&&gallery.Items.Count==ScrollFixtureCount,"continuous-scroll gallery loaded",400);
                         var panel=Descendant<Tiles>(gallery);
+                        panel.AlignIndex(0);window.UpdateLayout();
+                        await Task.Delay(100);
+                        Assert(Math.Abs(panel.VerticalOffset)<1,"all cases begin at the same first viewport");
                         await WaitFor(()=>VisibleThumbs(panel).Count>0&&VisibleThumbs(panel).All(t=>t.Source!=null)&&ScrollProbe.Active==0,
                             "initial viewport settled and background workers idle",400);
                         Assert(VisibleThumbs(panel).All(ScrollIdentityMatches),"initial thumbnails match unique color-coded originals");
@@ -911,7 +914,7 @@ namespace FrameShelf {
                         ScrollProbe.Reset();
                         var sw=System.Diagnostics.Stopwatch.StartNew();
                         var intervals=new List<double>();var firstFrames=new List<double>();
-                        var fills=new List<double>();var inputs=new List<double>();
+                        var fills=new List<double>();var inputs=new List<double>();var offsets=new List<int>();
                         double lastRender=-1,pendingInput=-1,lastInput=-1;int missedFrames=0,blank=0,seen=0,finalBlank=0,finalSeen=0;
                         long peak=0;int checkedImages=0;
                         Action sampleMemory=()=>{
@@ -935,7 +938,8 @@ namespace FrameShelf {
                                 if(burst==2)start=Math.Min(start,max*.2);
                                 int[] trace=Enumerable.Range(1,20).Concat(Enumerable.Range(6,14).Reverse()).Concat(Enumerable.Range(7,21)).ToArray();
                                 double step=panel.ViewportHeight*.55;
-                                foreach(int movement in trace){
+                                for(int input=0;input<trace.Length;input++){
+                                    int movement=trace[input];
                                     double now=sw.Elapsed.TotalMilliseconds;
                                     if(lastInput>=0)inputs.Add(now-lastInput);
                                     lastInput=now;
@@ -943,16 +947,20 @@ namespace FrameShelf {
                                     pendingInput=now;
                                     panel.SetVerticalOffset(Math.Max(0,Math.Min(max,start+direction*movement*step)));
                                     window.UpdateLayout();
+                                    offsets.Add((int)Math.Round(panel.VerticalOffset));
                                     var current=VisibleThumbs(panel);
                                     if(current.Count==0)throw new InvalidOperationException("No visible viewport after continuous scroll");
                                     seen+=current.Count;blank+=current.Count(t=>t.Source==null);
                                     sampleMemory();
-                                    await Task.Delay(30);
+                                    // Do not impose a full input interval on final-viewport timing.
+                                    if(input<trace.Length-1)await Task.Delay(30);
                                 }
                                 double end=lastInput;
                                 var final=VisibleThumbs(panel);
                                 finalSeen+=final.Count;finalBlank+=final.Count(t=>t.Source==null);
-                                await WaitFor(()=>VisibleThumbs(panel).Count>0&&VisibleThumbs(panel).All(t=>t.Source!=null),"continuous-scroll final viewport fills",400);
+                                Func<bool> settled=()=>VisibleThumbs(panel).Count>0&&VisibleThumbs(panel).All(t=>t.Source!=null);
+                                for(int attempt=0;attempt<1000&&!settled();attempt++)await Task.Delay(5);
+                                Assert(settled(),"continuous-scroll final viewport fills");
                                 double fill=Math.Max(0,sw.Elapsed.TotalMilliseconds-end);
                                 fills.Add(fill);
                                 final=VisibleThumbs(panel);
@@ -966,6 +974,8 @@ namespace FrameShelf {
                             }
                         } finally {CompositionTarget.Rendering-=render;}
                         ScrollProbe.Report(name);
+                        using(var hash=System.Security.Cryptography.SHA256.Create())
+                            Console.WriteLine("SCROLL traceHash="+Convert.ToBase64String(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(string.Join(",",offsets))))+" count="+offsets.Count);
                         Console.WriteLine(FormattableString.Invariant($"SCROLL summary case={name} liveBlank={blank}/{seen} finalBlank={finalBlank}/{finalSeen} finalFillMedianMs={ScrollPercentile(fills,.5):F1} finalFillP95Ms={ScrollPercentile(fills,.95):F1} renderP95Ms={ScrollPercentile(intervals,.95):F1} firstRenderP95Ms={ScrollPercentile(firstFrames,.95):F1} firstRenderSamples={firstFrames.Count} missedRenderInputs={missedFrames} cadenceP95Ms={ScrollPercentile(inputs,.95):F1} peakWorkingSetMiB={peak/1048576.0:F1} verifiedFinalImages={checkedImages}"));
                         var cache=Path.Combine(output,"data","thumbs");
                         var cached=Directory.Exists(cache)?Directory.GetFiles(cache,"*.png",SearchOption.AllDirectories):new string[0];

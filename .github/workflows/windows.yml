@@ -81,18 +81,29 @@ jobs:
           $art = Join-Path $PWD 'prototype\art'
           & $smoke $fixtures $art --prepare-continuous-scroll
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $thumbs = Join-Path $fixtures 'data\thumbs'
+          $data = Join-Path $fixtures 'data'
+          $baselineData = Join-Path $fixtures 'baseline-data'
+          $thumbs = Join-Path $data 'thumbs'
           $prebuilt = Join-Path $fixtures 'prebuilt'
+          Copy-Item -LiteralPath $data -Destination $baselineData -Recurse
+          $expectedTrace = $null
           foreach ($case in 'coldA','diskA','diskB','coldB','noSaveA','noSaveB') {
-            if (Test-Path -LiteralPath $thumbs) { Remove-Item -LiteralPath $thumbs -Recurse -Force }
+            # Reset all persisted library preferences and navigation, not just thumbnails.
+            Remove-Item -LiteralPath $data -Recurse -Force
+            Copy-Item -LiteralPath $baselineData -Destination $data -Recurse
             if ($case.StartsWith('disk')) { Copy-Item -LiteralPath $prebuilt -Destination $thumbs -Recurse }
             $env:FRAMESHELF_SCROLL_PROBE = '1'
             $env:FRAMESHELF_SCROLL_CASE = $case
             $env:FRAMESHELF_SCROLL_NO_PERSIST = if ($case.StartsWith('noSave')) {'1'} else {'0'}
             Write-Output "SCROLL FRESH PROCESS case=$case; app cache controlled, OS file cache uncontrolled"
-            & $smoke $fixtures $art --measure-continuous-scroll
+            & $smoke $fixtures $art --measure-continuous-scroll | Tee-Object -Variable caseLog
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $trace = @($caseLog | Where-Object { $_ -match '^SCROLL traceHash=' })
+            if ($trace.Count -ne 1) { throw 'Missing exact scroll path checksum.' }
+            if ($null -eq $expectedTrace) { $expectedTrace = $trace[0] }
+            elseif ($trace[0] -ne $expectedTrace) { throw "Scroll position sequence differed: $case" }
           }
+          Write-Output "SCROLL identical position checksum across all process cases: $expectedTrace"
           Remove-Item -LiteralPath $fixtures -Recurse -Force
       - name: Upload tested Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
