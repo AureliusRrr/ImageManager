@@ -16,6 +16,7 @@ namespace FrameShelf {
     internal static class ScrollProbe {
         internal static readonly bool Enabled=Environment.GetEnvironmentVariable("FRAMESHELF_SCROLL_PROBE")=="1";
         internal static readonly bool SkipPersistence=Enabled && Environment.GetEnvironmentVariable("FRAMESHELF_SCROLL_NO_PERSIST")=="1";
+        internal static readonly bool EarlyDisplay=Enabled && Environment.GetEnvironmentVariable("FRAMESHELF_SCROLL_EARLY_DISPLAY")=="1";
         static readonly object gate=new object();
         static readonly Dictionary<string,List<double>> phases=new Dictionary<string,List<double>>();
         static readonly Dictionary<string,int> counts=new Dictionary<string,int>();
@@ -142,7 +143,7 @@ namespace FrameShelf {
             catch (FileFormatException) { return null; }
         }
 
-        static BitmapSource Thumbnail(Photo photo, string cacheRoot, CancellationToken token,int edge) {
+        static BitmapSource Thumbnail(Photo photo, string cacheRoot, CancellationToken token,int edge,Action<BitmapSource> offer) {
             if (photo.Id == null || string.IsNullOrEmpty(cacheRoot)) return Decode(photo.FilePath, edge);
 
             // A miss must not enumerate the entire thumbnail cache for a large library.
@@ -182,6 +183,9 @@ namespace FrameShelf {
             if(token.IsCancellationRequested){ScrollProbe.Count("cancelAfterDecode");ScrollProbe.Count("cancelBeforeSave");}
             token.ThrowIfCancellationRequested();
             if(ScrollProbe.SkipPersistence)return decoded;
+            // Experimental handoff: return the immutable decoded bitmap while the same
+            // bounded worker finishes writing. No separate unbounded queue or extra decode slot.
+            if(offer!=null){offer(decoded);ScrollProbe.Count("earlyOffered");}
             string temp = cache + "." + Guid.NewGuid().ToString("N") + ".tmp";
             long persistStart=ScrollProbe.Start();
             try {
@@ -220,7 +224,20 @@ namespace FrameShelf {
             return decoded;
         }
 
-        public static async Task<BitmapSource> LoadThumbnail(Photo photo, string cacheRoot, CancellationToken token,int edge=320) {
+        public static Task<BitmapSource> LoadThumbnail(Photo photo,string cacheRoot,CancellationToken token,int edge=320) {
+            if(!ScrollProbe.EarlyDisplay)return LoadThumbnailCore(photo,cacheRoot,token,edge,null);
+            var result=new TaskCompletionSource<BitmapSource>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = CompleteEarly(photo,cacheRoot,token,edge,result);
+            return result.Task;
+        }
+        static async Task CompleteEarly(Photo photo,string cacheRoot,CancellationToken token,int edge,TaskCompletionSource<BitmapSource> result) {
+            try {
+                var bitmap=await LoadThumbnailCore(photo,cacheRoot,token,edge,b=>result.TrySetResult(b)).ConfigureAwait(false);
+                result.TrySetResult(bitmap);
+            } catch(OperationCanceledException) {result.TrySetCanceled();}
+              catch(Exception ex) {if(!result.TrySetException(ex))ScrollProbe.Count("latePersistException");}
+        }
+        static async Task<BitmapSource> LoadThumbnailCore(Photo photo,string cacheRoot,CancellationToken token,int edge,Action<BitmapSource> offer) {
             edge=ThumbnailTier(edge);
             long queueStart=ScrollProbe.Start();
             ScrollProbe.Enter();
@@ -230,7 +247,7 @@ namespace FrameShelf {
                 acquired=true;
                 ScrollProbe.Phase("workerWait",queueStart);
                 long workerStart=ScrollProbe.Start();
-                try { return await Task.Run(() => Thumbnail(photo, cacheRoot, token,edge), token).ConfigureAwait(false); }
+                try { return await Task.Run(() => Thumbnail(photo, cacheRoot, token,edge,offer), token).ConfigureAwait(false); }
                 finally { ScrollProbe.Phase("workerHeld",workerStart); }
             } catch(OperationCanceledException) {
                 ScrollProbe.Count(acquired?"cancelWorker":"cancelQueue");

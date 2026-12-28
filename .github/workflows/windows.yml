@@ -87,14 +87,15 @@ jobs:
           $prebuilt = Join-Path $fixtures 'prebuilt'
           Copy-Item -LiteralPath $data -Destination $baselineData -Recurse
           $expectedTrace = $null
-          foreach ($case in 'coldA','diskA','diskB','coldB','noSaveA','noSaveB') {
+          foreach ($case in 'coldA','earlyA','earlyB','coldB','diskA') {
             # Reset all persisted library preferences and navigation, not just thumbnails.
             Remove-Item -LiteralPath $data -Recurse -Force
             Copy-Item -LiteralPath $baselineData -Destination $data -Recurse
             if ($case.StartsWith('disk')) { Copy-Item -LiteralPath $prebuilt -Destination $thumbs -Recurse }
             $env:FRAMESHELF_SCROLL_PROBE = '1'
             $env:FRAMESHELF_SCROLL_CASE = $case
-            $env:FRAMESHELF_SCROLL_NO_PERSIST = if ($case.StartsWith('noSave')) {'1'} else {'0'}
+            $env:FRAMESHELF_SCROLL_NO_PERSIST = '0'
+            $env:FRAMESHELF_SCROLL_EARLY_DISPLAY = if ($case.StartsWith('early')) {'1'} else {'0'}
             Write-Output "SCROLL FRESH PROCESS case=$case; app cache controlled, OS file cache uncontrolled"
             & $smoke $fixtures $art --measure-continuous-scroll | Tee-Object -Variable caseLog
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
