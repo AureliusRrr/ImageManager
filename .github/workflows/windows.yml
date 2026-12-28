@@ -73,6 +73,27 @@ jobs:
             & $exe $fixtures (Join-Path $PWD 'prototype\art') --measure-thumbnail-viewport
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Measure continuous WPF scrolling and disk persistence
+        if: github.ref_name == 'codex/frameshelf-continuous-scroll-20261228' || github.head_ref == 'codex/frameshelf-continuous-scroll-20261228'
+        run: |
+          $smoke = Join-Path $PWD 'out\smoke\FrameShelf.exe'
+          $fixtures = Join-Path $env:RUNNER_TEMP ('frameshelf-scroll-' + [Guid]::NewGuid().ToString('N'))
+          $art = Join-Path $PWD 'prototype\art'
+          & $smoke $fixtures $art --prepare-continuous-scroll
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $thumbs = Join-Path $fixtures 'data\thumbs'
+          $prebuilt = Join-Path $fixtures 'prebuilt'
+          foreach ($case in 'coldA','diskA','diskB','coldB','noSaveA','noSaveB') {
+            if (Test-Path -LiteralPath $thumbs) { Remove-Item -LiteralPath $thumbs -Recurse -Force }
+            if ($case.StartsWith('disk')) { Copy-Item -LiteralPath $prebuilt -Destination $thumbs -Recurse }
+            $env:FRAMESHELF_SCROLL_PROBE = '1'
+            $env:FRAMESHELF_SCROLL_CASE = $case
+            $env:FRAMESHELF_SCROLL_NO_PERSIST = if ($case.StartsWith('noSave')) {'1'} else {'0'}
+            Write-Output "SCROLL FRESH PROCESS case=$case; app cache controlled, OS file cache uncontrolled"
+            & $smoke $fixtures $art --measure-continuous-scroll
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          Remove-Item -LiteralPath $fixtures -Recurse -Force
       - name: Upload tested Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

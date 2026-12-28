@@ -7,8 +7,55 @@ using System.Windows.Media;
 using System.Windows.Controls;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
 
 namespace FrameShelf {
+    // Isolated diagnostic branch only. No per-thumbnail logging on the UI thread.
+    internal static class ScrollProbe {
+        internal static readonly bool Enabled=Environment.GetEnvironmentVariable("FRAMESHELF_SCROLL_PROBE")=="1";
+        internal static readonly bool SkipPersistence=Enabled && Environment.GetEnvironmentVariable("FRAMESHELF_SCROLL_NO_PERSIST")=="1";
+        static readonly object gate=new object();
+        static readonly Dictionary<string,List<double>> phases=new Dictionary<string,List<double>>();
+        static readonly Dictionary<string,int> counts=new Dictionary<string,int>();
+        static readonly HashSet<string> decoded=new HashSet<string>();
+        static int active;
+        internal static int Active => Volatile.Read(ref active);
+        internal static long Start()=>Enabled?Stopwatch.GetTimestamp():0;
+        internal static void Enter(){if(Enabled)Interlocked.Increment(ref active);}
+        internal static void Leave(){if(Enabled)Interlocked.Decrement(ref active);}
+        internal static void Count(string name){
+            if(!Enabled)return;
+            lock(gate){int n;counts.TryGetValue(name,out n);counts[name]=n+1;}
+        }
+        internal static void Phase(string name,long start){
+            if(!Enabled)return;
+            double ms=(Stopwatch.GetTimestamp()-start)*1000.0/Stopwatch.Frequency;
+            lock(gate){List<double> v;if(!phases.TryGetValue(name,out v))phases.Add(name,v=new List<double>());v.Add(ms);}
+        }
+        internal static void Decoded(Photo p,int edge){
+            if(!Enabled)return;
+            lock(gate) {
+                int n;
+                counts.TryGetValue("originalDecoded",out n);counts["originalDecoded"]=n+1;
+                if(!decoded.Add(p.Id+"|"+p.Stamp+"|"+p.Size+"|"+edge)){
+                    counts.TryGetValue("repeatDecoded",out n);counts["repeatDecoded"]=n+1;
+                }
+            }
+        }
+        internal static void Reset(){lock(gate){phases.Clear();counts.Clear();decoded.Clear();}}
+        internal static void Report(string label){
+            lock(gate) {
+                Console.WriteLine("SCROLL counters "+label+" "+string.Join(" ",counts.OrderBy(x=>x.Key).Select(x=>x.Key+"="+x.Value)));
+                foreach(var p in phases.OrderBy(x=>x.Key)){
+                    var v=p.Value.OrderBy(x=>x).ToArray();
+                    Console.WriteLine(FormattableString.Invariant($"SCROLL phase {label} {p.Key} n={v.Length} medianMs={v[v.Length/2]:F2} p95Ms={v[(int)Math.Floor((v.Length-1)*.95)]:F2} sumMs={v.Sum():F1}"));
+                }
+            }
+        }
+    }
+
     internal static class Imaging {
         static readonly SemaphoreSlim workers=new SemaphoreSlim(3);
         public static BitmapSource Decode(string path, int maxEdge) {
@@ -109,10 +156,11 @@ namespace FrameShelf {
             string cache=variant(edge);
             // Read an exact or higher tier; old 320px files remain compatible.
             // A missing original may fall back to any available tier or legacy preview.
+            long diskStart=ScrollProbe.Start();
             foreach(int tier in ThumbnailTiers) {
                 if(tier<edge) continue;
                 var cached=ReadCachedThumbnail(variant(tier),edge);
-                if(cached!=null)return cached;
+                if(cached!=null){ScrollProbe.Count("diskHit");ScrollProbe.Phase("diskLookup",diskStart);return cached;}
             }
             if(photo.Missing) {
                 for(int i=ThumbnailTiers.Length-1;i>=0;i--) {
@@ -125,15 +173,25 @@ namespace FrameShelf {
                     ReadCachedThumbnail(Path.Combine(cacheRoot,photo.Id+"-"+stamp+".png"),edge);
             }
 
+            ScrollProbe.Phase("diskLookup",diskStart);
             token.ThrowIfCancellationRequested();
+            long decodeStart=ScrollProbe.Start();
             BitmapSource decoded = Decode(photo.FilePath, edge);
+            ScrollProbe.Phase("originalDecode",decodeStart);
+            ScrollProbe.Decoded(photo,edge);
+            if(token.IsCancellationRequested){ScrollProbe.Count("cancelAfterDecode");ScrollProbe.Count("cancelBeforeSave");}
             token.ThrowIfCancellationRequested();
+            if(ScrollProbe.SkipPersistence)return decoded;
             string temp = cache + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            long persistStart=ScrollProbe.Start();
             try {
                 Directory.CreateDirectory(directory);
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(decoded));
+                long saveStart=ScrollProbe.Start();
                 using (var stream = File.Create(temp)) encoder.Save(stream);
+                ScrollProbe.Phase("pngSave",saveStart);
+                if(token.IsCancellationRequested){ScrollProbe.Count("cancelAfterDecode");ScrollProbe.Count("cancelAfterSave");}
                 token.ThrowIfCancellationRequested();
                 if (File.Exists(cache)) File.Replace(temp, cache, null);
                 else File.Move(temp, cache);
@@ -157,15 +215,30 @@ namespace FrameShelf {
                 try { File.Delete(temp); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
+                ScrollProbe.Phase("persistAll",persistStart);
             }
             return decoded;
         }
 
         public static async Task<BitmapSource> LoadThumbnail(Photo photo, string cacheRoot, CancellationToken token,int edge=320) {
             edge=ThumbnailTier(edge);
-            await workers.WaitAsync(token).ConfigureAwait(false);
-            try { return await Task.Run(() => Thumbnail(photo, cacheRoot, token,edge), token).ConfigureAwait(false); }
-            finally { workers.Release(); }
+            long queueStart=ScrollProbe.Start();
+            ScrollProbe.Enter();
+            bool acquired=false;
+            try {
+                await workers.WaitAsync(token).ConfigureAwait(false);
+                acquired=true;
+                ScrollProbe.Phase("workerWait",queueStart);
+                long workerStart=ScrollProbe.Start();
+                try { return await Task.Run(() => Thumbnail(photo, cacheRoot, token,edge), token).ConfigureAwait(false); }
+                finally { ScrollProbe.Phase("workerHeld",workerStart); }
+            } catch(OperationCanceledException) {
+                ScrollProbe.Count(acquired?"cancelWorker":"cancelQueue");
+                throw;
+            } finally {
+                if(acquired)workers.Release();
+                ScrollProbe.Leave();
+            }
         }
     }
     public sealed class Thumb : Image {
@@ -228,6 +301,7 @@ namespace FrameShelf {
             var cancel=new CancellationTokenSource();
             loading=cancel;requestedEdge=edge;
             bool ready=false;
+            long uiStart=ScrollProbe.Start();
             try {
                 var cache=(ThumbnailCache)GetValue(ThumbnailCacheProperty);
                 Func<int,Task<BitmapSource>> request=tier=>cache==null?Imaging.LoadThumbnail(photo,null,cancel.Token,tier):
@@ -239,7 +313,7 @@ namespace FrameShelf {
                     // preview. Don't turn an otherwise browseable card into a blank one.
                     image=await request(320);
                 }
-                if(!cancel.IsCancellationRequested) {Source=image;ready=image!=null;ClearValue(ToolTipProperty);}
+                if(!cancel.IsCancellationRequested) {Source=image;ready=image!=null;ClearValue(ToolTipProperty);if(ready)ScrollProbe.Phase("uiFill",uiStart);}
             } catch(OperationCanceledException) { }
             catch(Exception) {
                 if(!cancel.IsCancellationRequested && Source==null) ToolTip="预览不可用 · "+photo.Name;
