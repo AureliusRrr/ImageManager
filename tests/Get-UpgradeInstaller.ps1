@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][long]$ArtifactId,
     [Parameter(Mandatory)][string]$ArchiveSha256,
     [Parameter(Mandatory)][string]$SourceCommit,
-    [Parameter(Mandatory)][string]$Destination
+    [Parameter(Mandatory)][string]$Destination,
+    [version]$ExpectedVersion = "1.1.16"
 )
 $ErrorActionPreference = 'Stop'
 if (!$env:GH_TOKEN -or !$env:GITHUB_REPOSITORY) { throw 'This check requires a repository Actions token.' }
@@ -24,11 +25,11 @@ if ($metadata.StatusCode -eq 200 -and !(($metadata.Content | ConvertFrom-Json).e
     git archive -o $zip $SourceCommit
     if ($LASTEXITCODE) { throw "Cannot archive $SourceCommit." }
     Expand-Archive -LiteralPath $zip -DestinationPath $source
-    & (Join-Path $source 'packaging\build-inno.ps1') -ReleaseVersion 1.1.16 -ReleaseDirectory $Destination
+    & (Join-Path $source 'packaging\build-inno.ps1') -ReleaseVersion $ExpectedVersion -ReleaseDirectory $Destination
     Write-Output "Original artifact $ArtifactId unavailable; rebuilt source $SourceCommit for this check."
 } else {
     throw "Could not inspect historical installer artifact $ArtifactId (HTTP $($metadata.StatusCode))."
 }
-if (!(Test-Path -LiteralPath (Join-Path $Destination 'FrameShelf-1.1.16-x64-Setup.exe'))) {
-    throw 'Expected 1.1.16 Setup.exe was not found in the migration fixture.'
+if (!(Test-Path -LiteralPath (Join-Path $Destination "FrameShelf-${ExpectedVersion}-x64-Setup.exe"))) {
+    throw "Expected $ExpectedVersion Setup.exe was not found in the migration fixture."
 }
