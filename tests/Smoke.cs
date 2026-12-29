@@ -2577,6 +2577,53 @@ namespace FrameShelf {
             await Capture(window,"sidebar-compact");
             Click((Button)shell.FindName("HidePanel"));
             await WaitFor(() => sidebar.IsVisible && sidebar.ActualWidth > 175 && library.Pref("showSidebar") == "1", "sidebar can be restored");
+            // Constrained-height workspaces must keep collections reachable
+            // without sacrificing fixed brand and settings controls.
+            var extraAlbums = new List<string>();
+            double sidebarWidth = window.Width, sidebarHeight = window.Height;
+            try {
+                for(int n=0;n<12;n++) extraAlbums.Add(library.AddAlbum("导航回归-" + n.ToString("D2")));
+                var nav=(StackPanel)shell.FindName("AlbumNav");
+                await WaitFor(()=>nav.Children.Count==library.Albums().Count,"added collections appear in the real sidebar");
+                window.Width=window.MinWidth; window.Height=window.MinHeight; window.UpdateLayout();
+                var scroller=(ScrollViewer)(shell.FindName("SidebarScroll")??shell.FindName("AlbumScroll"));
+                var header=(Grid)shell.FindName("SidebarHeader");
+                var settings=(Button)shell.FindName("SettingsButton");
+                var last=nav.Children.OfType<Button>().Last();
+                scroller.ScrollToTop();
+                await WaitFor(()=>scroller.VerticalOffset<1,"scrollable sidebar opens at the top");
+                await Capture(window,"sidebar-narrow-top");
+                Console.WriteLine("Sidebar short viewport: "+scroller.ViewportHeight+" DIP, scroll range "+scroller.ScrollableHeight+" DIP");
+                Assert(scroller.ViewportHeight>100 && scroller.ScrollableHeight>0,
+                    "short workspace retains a useful scrollable navigation viewport");
+                last.BringIntoView();
+                await WaitFor(()=>scroller.VerticalOffset>0,"last collection can be brought into the viewport");
+                Assert(last.Focus(),"last collection can receive keyboard focus");
+                Click(last);
+                await WaitFor(()=>((TextBlock)shell.FindName("TitleText")).Text==((string[])last.Tag)[1],"collection in the short sidebar opens");
+                var layer=(Canvas)shell.FindName("SidebarMotionLayer");
+                var indicator=layer.Children.OfType<Border>().Single();
+                await WaitFor(()=>indicator.IsVisible,"selection indicator follows the revealed collection");
+                Assert(header.IsVisible && settings.IsVisible &&
+                    settings.TransformToAncestor(sidebar).TransformBounds(new Rect(settings.RenderSize)).Bottom<=sidebar.ActualHeight+1,
+                    "brand and settings remain visible during collection scrolling");
+                await Capture(window,"sidebar-narrow-collection");
+                double savedOffset=scroller.VerticalOffset;
+                Click((Button)shell.FindName("HidePanel"));
+                await WaitFor(()=>library.Pref("showSidebar")=="2" && scroller.VerticalOffset<1,"compact rail starts at the top");
+                Click((Button)shell.FindName("HidePanel"));
+                await WaitFor(()=>library.Pref("showSidebar")=="1" && Math.Abs(scroller.VerticalOffset-savedOffset)<2,
+                    "re-expanding restores the collection scroll position");
+                scroller.ScrollToTop();
+                await WaitFor(()=>scroller.VerticalOffset<1,"primary library navigation remains reachable");
+                Click((Button)shell.FindName("RecentButton"));
+                await WaitFor(()=>((TextBlock)shell.FindName("TitleText")).Text=="最近添加","return to recent pictures without losing navigation");
+            } finally {
+                foreach(string id in extraAlbums) library.DeleteAlbum(id);
+                window.Width=sidebarWidth; window.Height=sidebarHeight; window.UpdateLayout();
+            }
+            await WaitFor(()=>((StackPanel)shell.FindName("AlbumNav")).Children.Count==library.Albums().Count,
+                "temporary navigation fixtures are removed");
             // Run actual composition clocks on the same app, including reversal.
             var realSystem=Motion.SystemAnimationPreference;var realMotion=Motion.UserEnabled;
             var workspace=(Grid)shell.FindName("Workspace");
