@@ -2583,6 +2583,9 @@ namespace FrameShelf {
             double sidebarWidth = window.Width, sidebarHeight = window.Height;
             try {
                 for(int n=0;n<12;n++) extraAlbums.Add(library.AddAlbum("导航回归-" + n.ToString("D2")));
+                // Direct library fixture writes bypass the UI's EditAlbum refresh.
+                // Invoke actual recent navigation to reconcile these new buttons.
+                Click((Button)shell.FindName("RecentButton"));
                 var nav=(StackPanel)shell.FindName("AlbumNav");
                 await WaitFor(()=>nav.Children.Count==library.Albums().Count,"added collections appear in the real sidebar");
                 window.Width=window.MinWidth; window.Height=window.MinHeight; window.UpdateLayout();
@@ -2621,6 +2624,7 @@ namespace FrameShelf {
             } finally {
                 foreach(string id in extraAlbums) library.DeleteAlbum(id);
                 window.Width=sidebarWidth; window.Height=sidebarHeight; window.UpdateLayout();
+                Click((Button)shell.FindName("RecentButton"));
             }
             await WaitFor(()=>((StackPanel)shell.FindName("AlbumNav")).Children.Count==library.Albums().Count,
                 "temporary navigation fixtures are removed");
