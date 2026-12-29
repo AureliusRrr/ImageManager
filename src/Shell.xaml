@@ -220,32 +220,37 @@
             </StackPanel>
             <Button Grid.Column="1" x:Name="HidePanel" Style="{StaticResource PanelButton}" Content="折叠侧栏" ToolTip="折叠侧栏 (Ctrl+B)" AutomationProperties.Name="折叠侧栏"/>
           </Grid>
-          <ScrollViewer Grid.Row="1" x:Name="SidebarScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+          <ScrollViewer Grid.Row="1" x:Name="SidebarScroll" Style="{StaticResource SidebarScroller}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                         AutomationProperties.Name="图库导航" Focusable="False">
             <StackPanel x:Name="SidebarTop" Margin="0,3,0,8">
               <TextBlock x:Name="LibraryHeading" Text="图库" Margin="12,0,0,6" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
               <Button x:Name="RecentButton" Style="{StaticResource NavigationButton}" Margin="0,0,0,3"/>
               <Button x:Name="FavoritesButton" Style="{StaticResource NavigationButton}" Margin="0,0,0,3"/>
-              <Border x:Name="SidebarDivider" Height="1" Background="{DynamicResource Edge}" Margin="10,12,10,12"/>
-              <TextBlock x:Name="ActionsHeading" Text="快捷操作" Margin="12,0,0,6" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}"/>
-              <Button x:Name="BrowseFile" Command="ApplicationCommands.Open" Style="{StaticResource NavigationButton}" Margin="0,0,0,3"/>
-              <Button x:Name="QuickActions" Style="{StaticResource NavigationButton}" Margin="0,0,0,3"/>
-              <DockPanel x:Name="AlbumHeading" Margin="12,17,0,4">
+              <Border Height="1" Background="{DynamicResource Edge}" Margin="9,7,9,5"/>
+              <DockPanel x:Name="AlbumHeading" Margin="9,2,0,4">
                 <Button x:Name="NewAlbum" Style="{StaticResource QuietButton}" DockPanel.Dock="Right" ToolTip="新建收藏夹"
                         Width="28" Height="28" MinHeight="0" Padding="0" AutomationProperties.Name="新建收藏夹">
                   <Canvas Width="16" Height="16"><Path Style="{StaticResource Line}" Data="M2,8 H14 M8,2 V14"/></Canvas>
                 </Button>
                 <TextBlock Text="我的收藏夹" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold"/>
               </DockPanel>
-              <Button x:Name="AlbumFlyout" Style="{StaticResource SlidingNavigationButton}" Visibility="Collapsed" Margin="0,10,0,3"/>
+              <Button x:Name="AlbumFlyout" Style="{StaticResource SlidingNavigationButton}" Visibility="Collapsed" Margin="0,2,0,3"/>
               <StackPanel x:Name="AlbumNav"/>
             </StackPanel>
           </ScrollViewer>
           <StackPanel Grid.Row="2" x:Name="SidebarBottom">
-            <Border Height="1" Background="{DynamicResource Edge}" Margin="8,8,8,9"/>
+
             <Button x:Name="UpdateNotice" Visibility="Collapsed" Margin="0,0,0,6"/>
-            <Button x:Name="LibrarySources" Style="{StaticResource NavigationButton}" Margin="0,0,0,3"/>
-            <Button x:Name="SettingsButton" Style="{StaticResource NavigationButton}"/>
+            <!-- Commands live in a dock; navigating the collection list never moves them. -->
+            <Border x:Name="ToolDock" Margin="0,8,0,0" Padding="2" CornerRadius="10"
+                    Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Edge}" BorderThickness="1">
+              <UniformGrid x:Name="ToolDockGrid" Columns="2">
+                <Button x:Name="BrowseFile" Command="ApplicationCommands.Open"/>
+                <Button x:Name="QuickActions"/>
+                <Button x:Name="LibrarySources"/>
+                <Button x:Name="SettingsButton"/>
+              </UniformGrid>
+            </Border>
           </StackPanel>
         </Grid>
       </Grid>

@@ -201,24 +201,25 @@ namespace FrameShelf {
         sealed class NavContent : Grid {
             internal readonly FrameworkElement Symbol;
             internal readonly TextBlock Label = new TextBlock { FontSize=13.5, TextTrimming=TextTrimming.CharacterEllipsis, VerticalAlignment=VerticalAlignment.Center };
-            internal readonly TextBlock Suffix = new TextBlock { FontSize=11, VerticalAlignment=VerticalAlignment.Center, Margin=new Thickness(6,0,0,0) };
+            internal readonly TextBlock Suffix = new TextBlock { FontSize=11, VerticalAlignment=VerticalAlignment.Center };
             internal readonly Border Badge;
             internal readonly string Glyph;
+            internal bool Utility;
             internal NavContent(string glyph) {
                 Glyph=glyph;
                 ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
                 ColumnDefinitions.Add(new ColumnDefinition());
                 ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
-                Symbol=Icon(glyph); Symbol.Margin=new Thickness(0,0,11,0);
+                Symbol=Icon(glyph); Symbol.Margin=new Thickness(0,0,7,0);
                 Children.Add(Symbol); SetColumn(Label,1); Children.Add(Label);
                 Suffix.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-                Badge=new Border { CornerRadius=new CornerRadius(6), Padding=new Thickness(5,2,5,2), Child=Suffix };
+                Badge=new Border { CornerRadius=new CornerRadius(6), Margin=new Thickness(3,0,0,0), Padding=new Thickness(4,1,4,1), Child=Suffix };
                 Badge.SetResourceReference(Border.BackgroundProperty,"Well");
                 SetColumn(Badge,2); Children.Add(Badge);
             }
             internal void Compact(bool compact) {
-                HorizontalAlignment=compact?HorizontalAlignment.Center:HorizontalAlignment.Stretch;
-                Symbol.Margin=compact?new Thickness(0):new Thickness(0,0,11,0);
+                HorizontalAlignment=compact || Utility?HorizontalAlignment.Center:HorizontalAlignment.Stretch;
+                Symbol.Margin=compact?new Thickness(0):new Thickness(0,0,7,0);
                 Label.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
                 Badge.Visibility=compact || string.IsNullOrEmpty(Suffix.Text)?Visibility.Collapsed:Visibility.Visible;
             }
@@ -229,6 +230,14 @@ namespace FrameShelf {
             if(content.Badge.Visibility==Visibility.Visible) Motion.Reposition(content.Badge,-4);
         }
         internal static void SetNavCompact(Button button,bool compact) { if(button.Content is NavContent content) content.Compact(compact); }
+        internal static void SidebarTool(Button button,string glyph,string caption,string name,string shortcut=null) {
+            Nav(button,glyph,caption,false);
+            ((NavContent)button.Content).Utility=true;
+            button.Style=(Style)Application.Current.FindResource("SidebarTool");
+            AutomationProperties.SetName(button,name);
+            button.ToolTip=shortcut==null?name:name+" ("+shortcut+")";
+            if(shortcut!=null) AutomationProperties.SetAcceleratorKey(button,shortcut);
+        }
         public static void Nav(Button button, string glyph, string label, bool selected, string suffix = null, bool slide = false) {
             var content=button.Content as NavContent;
             if(content==null || content.Glyph!=glyph) { content=new NavContent(glyph);button.Content=content; }

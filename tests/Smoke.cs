@@ -7,6 +7,8 @@ using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -2548,6 +2550,35 @@ namespace FrameShelf {
                 "leaving selection mode returns to initial gallery");
         }
 
+        static Rect SidebarBounds(FrameworkElement item,FrameworkElement ancestor) =>
+            item.TransformToAncestor(ancestor).TransformBounds(new Rect(item.RenderSize));
+
+        static void CheckToolDock(Grid shell,Border sidebar,bool compact) {
+            var dock=(UniformGrid)shell.FindName("ToolDockGrid");
+            var items=dock.Children.OfType<Button>().ToArray();
+            Assert(items.Length==4 && dock.Columns==(compact?1:2),"utility dock uses two columns or one compact column");
+            string[] names={"打开图片","快捷操作","扫描目录","图库设置"};
+            for(int i=0;i<items.Length;i++) {
+                var r=SidebarBounds(items[i],sidebar);
+                Assert(items[i].IsVisible && items[i].Focusable && AutomationProperties.GetName(items[i])==names[i] &&
+                    items[i].ToolTip.ToString().StartsWith(names[i]) && r.Height>=34 && r.Width>=34 &&
+                    r.X>=0 && r.Right<=sidebar.ActualWidth+1 && r.Bottom<=sidebar.ActualHeight+1,
+                    "utility dock preserves reachable full-name target "+names[i]);
+            }
+            var first=SidebarBounds(items[0],dock);var second=SidebarBounds(items[1],dock);
+            Assert(compact?second.Top>=first.Bottom-1:second.Left>=first.Right-1 && Math.Abs(second.Top-first.Top)<1,
+                "utility controls are laid out rather than overlaid");
+            Assert(items[0].Command==ApplicationCommands.Open && AutomationProperties.GetAcceleratorKey(items[1])=="Ctrl+K",
+                "utility commands preserve their native command and shortcut");
+        }
+        static async Task CaptureSidebarThemes(MainWindow w,string stem) {
+            var dark=Theme.Dark;var hc=Theme.HighContrast;
+            try {
+                Theme.Apply(false,false);await Capture(w,stem+"-light");
+                Theme.Apply(true,false);await Capture(w,stem+"-dark");
+            } finally { Theme.Apply(dark,hc);w.UpdateLayout(); }
+        }
+
         static async Task CheckWorkspace(MainWindow window, Grid shell, ListBox gallery, Library library) {
             var sidebar = (Border)shell.FindName("Sidebar");
             var bar = (Grid)shell.FindName("TopBar");
@@ -2577,6 +2608,7 @@ namespace FrameShelf {
             await Capture(window,"sidebar-compact");
             Click((Button)shell.FindName("HidePanel"));
             await WaitFor(() => sidebar.IsVisible && sidebar.ActualWidth > 175 && library.Pref("showSidebar") == "1", "sidebar can be restored");
+            await CaptureSidebarThemes(window,"sidebar-expanded-normal");
             // Constrained-height workspaces must keep collections reachable
             // without sacrificing fixed brand and settings controls.
             var extraAlbums = new List<string>();
@@ -2595,7 +2627,42 @@ namespace FrameShelf {
                 var last=nav.Children.OfType<Button>().Last();
                 scroller.ScrollToTop();
                 await WaitFor(()=>scroller.VerticalOffset<1,"scrollable sidebar opens at the top");
+                window.UpdateLayout(); CheckToolDock(shell,sidebar,false);
+                Assert(SidebarBounds(nav.Children.OfType<Button>().First(),scroller).Bottom<=scroller.ViewportHeight+1,
+                    "first collection is fully discoverable without scrolling at minimum window size");
+                var fixture=nav.Children.OfType<Button>().First(b=>((string[])b.Tag)[1]=="导航回归-00");
+                var label=Descendant<TextBlock>(fixture);
+                double natural=new FormattedText(label.Text,System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),label.FlowDirection,
+                    new Typeface(label.FontFamily,label.FontStyle,label.FontWeight,label.FontStretch),label.FontSize,label.Foreground,
+                    VisualTreeHelper.GetDpi(label).PixelsPerDip).Width;
+                Assert(label.Text=="导航回归-00" && label.ActualWidth+1>=natural,
+                    "four CJK glyphs plus a numeric suffix remain distinguishable at minimum width");
+                var sb=(ScrollBar)scroller.Template.FindName("PART_VerticalScrollBar",scroller);
+                var track=(Track)sb.Template.FindName("PART_Track",sb);var thumb=track.Thumb;
+                var grip=(Border)thumb.Template.FindName("SidebarGrip",thumb);
+                var gripScale=(ScaleTransform)grip.RenderTransform;
+                double hit=thumb.ActualWidth;
+                Assert(sb.IsVisible && hit>=12 && grip.Width==6 && thumb.InputHitTest(new Point(1,thumb.ActualHeight/2))!=null,
+                    "thin visual marker retains a wider transparent thumb hit target");
+                var previousMotion=Motion.UserEnabled;
+                try {
+                    Motion.UserEnabled=false;
+                    Motion.SetGripScale(grip,1);
+                    Assert(gripScale.ScaleX==1 && thumb.ActualWidth==hit && !gripScale.HasAnimatedProperties,"reduced motion expands paint only");
+                    Motion.SetGripScale(grip,.5);
+                    Assert(gripScale.ScaleX==.5 && !gripScale.HasAnimatedProperties,"resting 3-DIP marker snaps without motion");
+                } finally { grip.ClearValue(Motion.GripScaleProperty);Motion.UserEnabled=previousMotion; }
+                Console.WriteLine(FormattableString.Invariant($"SIDEBAR label={label.ActualWidth:F1}/{natural:F1} DIP; thumb={hit:F0} DIP; first collection bottom={SidebarBounds(nav.Children.OfType<Button>().First(),scroller).Bottom:F0}; viewport={scroller.ViewportHeight:F0}"));
                 await Capture(window,"sidebar-narrow-top");
+                await CaptureSidebarThemes(window,"sidebar-expanded-min");
+                var wheelArgs=new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,-120){ RoutedEvent=Mouse.MouseWheelEvent };
+                fixture.RaiseEvent(wheelArgs);
+                await WaitFor(()=>scroller.VerticalOffset>0,"wheel input scrolls the collection list");
+                scroller.ScrollToTop();await WaitFor(()=>scroller.VerticalOffset<1,"reset scroll before native thumb test");
+                thumb.RaiseEvent(new DragDeltaEventArgs(0,24){ RoutedEvent=Thumb.DragDeltaEvent });
+                await WaitFor(()=>scroller.VerticalOffset>0,"native track receives thumb drag delta and scrolls collection list");
+                scroller.ScrollToTop();await WaitFor(()=>scroller.VerticalOffset<1,"reset scroll after drag");
+
                 Console.WriteLine("Sidebar short viewport: "+scroller.ViewportHeight+" DIP, scroll range "+scroller.ScrollableHeight+" DIP");
                 Assert(scroller.ViewportHeight>100 && scroller.ScrollableHeight>0,
                     "short workspace retains a useful scrollable navigation viewport");
@@ -2614,6 +2681,10 @@ namespace FrameShelf {
                 double savedOffset=scroller.VerticalOffset;
                 Click((Button)shell.FindName("HidePanel"));
                 await WaitFor(()=>library.Pref("showSidebar")=="2" && scroller.VerticalOffset<1,"compact rail starts at the top");
+                window.UpdateLayout(); CheckToolDock(shell,sidebar,true);
+                Assert(SidebarBounds((Button)shell.FindName("AlbumFlyout"),scroller).Bottom<=scroller.ViewportHeight+1,
+                    "entire compact navigation remains available at minimum height");
+                await CaptureSidebarThemes(window,"sidebar-compact-min");
                 Click((Button)shell.FindName("HidePanel"));
                 await WaitFor(()=>library.Pref("showSidebar")=="1" && Math.Abs(scroller.VerticalOffset-savedOffset)<2,
                     "re-expanding restores the collection scroll position");

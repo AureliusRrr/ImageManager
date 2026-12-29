@@ -66,6 +66,20 @@ namespace FrameShelf {
                 scale.BeginAnimation(prop,Ease(.96,1,175),HandoffBehavior.SnapshotAndReplace);
             }
         }
+        // Paint a thin position marker at rest, then widen it under the pointer.
+        // The native thumb, track, hit area and gallery layout never change size.
+        public static readonly DependencyProperty GripScaleProperty=DependencyProperty.RegisterAttached(
+            "GripScale",typeof(double),typeof(Motion),new PropertyMetadata(1d,(d,e)=>{
+                if(!(d is FrameworkElement grip))return;
+                var scale=grip.RenderTransform as ScaleTransform;
+                if(scale==null || scale.IsFrozen) {scale=new ScaleTransform();grip.RenderTransform=scale;}
+                double from=scale.ScaleX, to=(double)e.NewValue;
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);scale.ScaleX=to;
+                if(Enabled && grip.IsVisible && Math.Abs(from-to)>.015)
+                    scale.BeginAnimation(ScaleTransform.ScaleXProperty,Ease(from,to,140),HandoffBehavior.SnapshotAndReplace);
+            }));
+        public static void SetGripScale(DependencyObject element,double value)=>element.SetValue(GripScaleProperty,value);
+        public static double GetGripScale(DependencyObject element)=>(double)element.GetValue(GripScaleProperty);
         public static readonly DependencyProperty OpacityTargetProperty=DependencyProperty.RegisterAttached(
             "OpacityTarget",typeof(double),typeof(Motion),new PropertyMetadata(0d,(d,e)=>{
                 if(d is FrameworkElement element) Tween(element,UIElement.OpacityProperty,(double)e.NewValue,135);

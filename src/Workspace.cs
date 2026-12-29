@@ -45,8 +45,7 @@ namespace FrameShelf {
             var photosOnly = Find<CheckBox>("PhotosOnly");
             var density = Find<ListBox>("Density");
 
-            Theme.Nav(Find<Button>("LibrarySources"), Theme.Folder, "扫描目录", false);
-            Theme.Nav(Find<Button>("SettingsButton"), Theme.Gear, "图库设置", false);
+            ConfigureSidebarTools(false);
             Bind("LibrarySources", () => OpenSettingsAt(1));
             int mode;
             if(!int.TryParse(library.Pref("showSidebar","1"),out mode) || mode<0 || mode>2) mode=1;
@@ -70,14 +69,9 @@ namespace FrameShelf {
                 bool narrow = e.NewSize.Width < 930;
                 if (wasNarrow == narrow) return;
                 wasNarrow = narrow;
-                var commands = Find<Button>("QuickActions");
-                Theme.Nav(commands, CommandIcon, "快捷操作", false, narrow ? null : "Ctrl+K");
-                commands.ToolTip = "快捷操作 (Ctrl+K)";
                 narrowSidebar = narrow;
                 if(sidebarMode==1) sidebar.Width = narrow ? 184 : 246;
-                var open = Find<Button>("BrowseFile");
-                Theme.Nav(open, Theme.Photo, "打开图片", false, narrow ? null : "Ctrl+O");
-                open.ToolTip = "打开图片 (Ctrl+O)";
+                ConfigureSidebarTools(narrow);
                 ApplySidebarMode();
                 workspace.Margin = narrow ? new Thickness(16,12,5,6) : new Thickness(26,18,10,8);
             };
@@ -180,11 +174,18 @@ namespace FrameShelf {
             Find<StackPanel>("PageHeading").Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         }
 
+        void ConfigureSidebarTools(bool narrow) {
+            Theme.SidebarTool(Find<Button>("BrowseFile"),Theme.Photo,narrow?"打开":"打开图片","打开图片","Ctrl+O");
+            Theme.SidebarTool(Find<Button>("QuickActions"),CommandIcon,narrow?"命令":"快捷命令","快捷操作","Ctrl+K");
+            Theme.SidebarTool(Find<Button>("LibrarySources"),Theme.Folder,narrow?"目录":"扫描目录","扫描目录");
+            Theme.SidebarTool(Find<Button>("SettingsButton"),Theme.Gear,narrow?"设置":"图库设置","图库设置");
+        }
         void ApplySidebarMode() {
             bool compact=sidebarMode==2;
             foreach(string name in new[]{"BrowseFile","QuickActions","RecentButton","FavoritesButton","LibrarySources","SettingsButton","AlbumFlyout"})
                 Theme.SetNavCompact(Find<Button>(name),compact);
-            foreach(string name in new[]{"BrandLockup","LibraryHeading","ActionsHeading","AlbumHeading","AlbumNav"})
+            Find<UniformGrid>("ToolDockGrid").Columns=compact?1:2;
+            foreach(string name in new[]{"BrandLockup","LibraryHeading","AlbumHeading","AlbumNav"})
                 Find<FrameworkElement>(name).Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             var hide=Find<Button>("HidePanel");
             Grid.SetColumn(hide,compact?0:1);

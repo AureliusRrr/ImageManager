@@ -105,7 +105,7 @@
   <Style x:Key="SlidingNavigationButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
     <Setter Property="MinHeight" Value="39"/>
-    <Setter Property="Padding" Value="12,7"/>
+    <Setter Property="Padding" Value="9,7,6,7"/>
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Button">
@@ -129,6 +129,12 @@
         <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
       </Trigger>
     </Style.Triggers>
+  </Style>
+
+  <Style x:Key="SidebarTool" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+    <Setter Property="MinHeight" Value="36"/>
+    <Setter Property="Padding" Value="2,3"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
   </Style>
 
   <Style x:Key="ViewerButton" TargetType="Button" BasedOn="{StaticResource ButtonBase}">
@@ -420,6 +426,48 @@
         <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate>
       </Setter.Value>
     </Setter>
+  </Style>
+
+  <!-- Only the navigation pane uses this template. Keep the native Track and commands:
+       the 12-DIP transparent thumb remains draggable even outside the painted 3-DIP rail. -->
+  <Style x:Key="SidebarScroller" TargetType="ScrollViewer">
+    <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ScrollViewer">
+        <Grid Background="Transparent">
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" Content="{TemplateBinding Content}"
+              ContentTemplate="{TemplateBinding ContentTemplate}" CanContentScroll="{TemplateBinding CanContentScroll}"
+              Margin="{TemplateBinding Padding}"/>
+          <ScrollBar x:Name="PART_VerticalScrollBar" Grid.Column="1" Width="12" Focusable="False" Orientation="Vertical"
+              Minimum="0" Maximum="{TemplateBinding ScrollableHeight}" Value="{Binding VerticalOffset, Mode=OneWay, RelativeSource={RelativeSource TemplatedParent}}"
+              ViewportSize="{TemplateBinding ViewportHeight}" Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}">
+            <ScrollBar.Template><ControlTemplate TargetType="ScrollBar">
+              <Grid Background="Transparent">
+                <Track x:Name="PART_Track" IsDirectionReversed="True" Focusable="False">
+                  <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="{x:Static ScrollBar.PageUpCommand}"/></Track.DecreaseRepeatButton>
+                  <Track.Thumb><Thumb Focusable="False">
+                    <Thumb.Template><ControlTemplate TargetType="Thumb">
+                      <Grid Background="Transparent">
+                        <Border x:Name="SidebarGrip" Width="6" Margin="0,2" HorizontalAlignment="Center" CornerRadius="3"
+                                Background="{DynamicResource Muted}" RenderTransformOrigin=".5,.5" f:Motion.GripScale=".5"/>
+                      </Grid>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="SidebarGrip" Property="f:Motion.GripScale" Value="1"/></Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                          <Setter TargetName="SidebarGrip" Property="f:Motion.GripScale" Value="1"/>
+                          <Setter TargetName="SidebarGrip" Property="Background" Value="{DynamicResource Accent}"/>
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate></Thumb.Template>
+                  </Thumb></Track.Thumb>
+                  <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource ScrollPage}" Command="{x:Static ScrollBar.PageDownCommand}"/></Track.IncreaseRepeatButton>
+                </Track>
+              </Grid>
+            </ControlTemplate></ScrollBar.Template>
+          </ScrollBar>
+        </Grid>
+      </ControlTemplate>
+    </Setter.Value></Setter>
   </Style>
 
   <Style TargetType="ScrollBar">
