@@ -2659,7 +2659,7 @@ namespace FrameShelf {
                 fixture.RaiseEvent(wheelArgs);
                 await WaitFor(()=>scroller.VerticalOffset>0,"wheel input scrolls the collection list");
                 scroller.ScrollToTop();await WaitFor(()=>scroller.VerticalOffset<1,"reset scroll before native thumb test");
-                thumb.RaiseEvent(new DragDeltaEventArgs(0,24){ RoutedEvent=Thumb.DragDeltaEvent });
+                thumb.RaiseEvent(new DragDeltaEventArgs(0,24){ RoutedEvent=System.Windows.Controls.Primitives.Thumb.DragDeltaEvent });
                 await WaitFor(()=>scroller.VerticalOffset>0,"native track receives thumb drag delta and scrolls collection list");
                 scroller.ScrollToTop();await WaitFor(()=>scroller.VerticalOffset<1,"reset scroll after drag");
 
