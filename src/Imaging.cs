@@ -35,7 +35,20 @@ namespace FrameShelf {
         // the dispatcher (or the process indefinitely for a failing filesystem).
         internal static void FinishGalleryWrites() {
             lock(writesGate) stoppingGalleryWrites=true;
-            WaitForGalleryWritesAsync().Wait(TimeSpan.FromSeconds(5));
+            var elapsed=System.Diagnostics.Stopwatch.StartNew();
+            int held=0;
+            try {
+                // Join in-progress cancellations too: an unpublished PNG may be
+                // in its cleanup finally block when the last card disappears.
+                while(held<3) {
+                    int remaining=Math.Max(0,5000-(int)elapsed.ElapsedMilliseconds);
+                    if(!workers.Wait(remaining))break;
+                    held++;
+                }
+                WaitForGalleryWritesAsync().Wait(Math.Max(0,5000-(int)elapsed.ElapsedMilliseconds));
+            } finally {
+                if(held>0)workers.Release(held);
+            }
         }
         public static BitmapSource Decode(string path, int maxEdge) {
             Size unused;
@@ -211,8 +224,12 @@ namespace FrameShelf {
         static async Task<BitmapSource> LoadThumbnailCore(Photo photo,string cacheRoot,CancellationToken token,int edge,Func<BitmapSource,bool> offer) {
             edge=ThumbnailTier(edge);
             await workers.WaitAsync(token).ConfigureAwait(false);
-            try { return await Task.Run(() => Thumbnail(photo,cacheRoot,token,edge,offer),token).ConfigureAwait(false); }
-            finally { workers.Release(); }
+            try {
+                if(offer!=null) {
+                    lock(writesGate) if(stoppingGalleryWrites)throw new OperationCanceledException(token);
+                }
+                return await Task.Run(() => Thumbnail(photo,cacheRoot,token,edge,offer),token).ConfigureAwait(false);
+            } finally { workers.Release(); }
         }
         internal static Task<BitmapSource> LoadGalleryThumbnail(Photo photo,string cacheRoot,CancellationToken token,int edge) {
             if(photo.Id==null || photo.Missing || string.IsNullOrEmpty(cacheRoot))

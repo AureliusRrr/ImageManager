@@ -844,7 +844,14 @@ namespace FrameShelf {
         static void FinishGalleryWrites() {
             var method=typeof(Imaging).GetMethod("FinishGalleryWrites",
                 System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
-            method?.Invoke(null,null);
+            if(method!=null)method.Invoke(null,null);
+            else {
+                // Baseline has no shutdown barrier. Wait only in the harness,
+                // after timed measurements, so unoffered canceled writes can
+                // clean up before the shared cache-integrity assertion.
+                Assert(System.Threading.SpinWait.SpinUntil(ThumbnailWorkersIdle,5000),
+                    "baseline benchmark waits for canceled workers after close");
+            }
         }
 
         // Distinct synthetic images with a color-coded center (JPEG tolerant), mixed aspect ratios
