@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
 using System.Windows;
@@ -11,6 +12,44 @@ using System.Threading.Tasks;
 namespace FrameShelf {
     internal static class Imaging {
         static readonly SemaphoreSlim workers=new SemaphoreSlim(3);
+        // At most the three existing workers can hold an offered image. The pending
+        // list is a durability barrier, not a second queue of images to encode.
+        sealed class GalleryWrite {
+            internal readonly string Root, Id;
+            internal readonly TaskCompletionSource<bool> Done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal GalleryWrite(string root, string id) { Root=root; Id=id; }
+        }
+        static readonly object writesGate=new object();
+        static readonly List<GalleryWrite> pendingWrites=new List<GalleryWrite>();
+        static bool stoppingGalleryWrites;
+        internal static Task WaitForGalleryWritesAsync(string root=null,string id=null) {
+            lock(writesGate) {
+                var tasks=new List<Task>();
+                foreach(var write in pendingWrites)
+                    if((root==null || string.Equals(root,write.Root,StringComparison.OrdinalIgnoreCase)) &&
+                       (id==null || write.Id==id)) tasks.Add(write.Done.Task);
+                return Task.WhenAll(tasks);
+            }
+        }
+        // The window is already closed when the process calls this. Don't hold
+        // the dispatcher (or the process indefinitely for a failing filesystem).
+        internal static void FinishGalleryWrites() {
+            lock(writesGate) stoppingGalleryWrites=true;
+            var elapsed=System.Diagnostics.Stopwatch.StartNew();
+            int held=0;
+            try {
+                // Join in-progress cancellations too: an unpublished PNG may be
+                // in its cleanup finally block when the last card disappears.
+                while(held<3) {
+                    int remaining=Math.Max(0,5000-(int)elapsed.ElapsedMilliseconds);
+                    if(!workers.Wait(remaining))break;
+                    held++;
+                }
+                WaitForGalleryWritesAsync().Wait(Math.Max(0,5000-(int)elapsed.ElapsedMilliseconds));
+            } finally {
+                if(held>0)workers.Release(held);
+            }
+        }
         public static BitmapSource Decode(string path, int maxEdge) {
             Size unused;
             return Decode(path, maxEdge, out unused);
@@ -95,7 +134,7 @@ namespace FrameShelf {
             catch (FileFormatException) { return null; }
         }
 
-        static BitmapSource Thumbnail(Photo photo, string cacheRoot, CancellationToken token,int edge) {
+        static BitmapSource Thumbnail(Photo photo, string cacheRoot, CancellationToken token,int edge, Func<BitmapSource,bool> offer) {
             if (photo.Id == null || string.IsNullOrEmpty(cacheRoot)) return Decode(photo.FilePath, edge);
 
             // A miss must not enumerate the entire thumbnail cache for a large library.
@@ -128,13 +167,17 @@ namespace FrameShelf {
             token.ThrowIfCancellationRequested();
             BitmapSource decoded = Decode(photo.FilePath, edge);
             token.ThrowIfCancellationRequested();
+            // Once an image was delivered to a card, finish its durable preview
+            // even if the card gets recycled or the source becomes unavailable.
+            bool offered = offer != null && offer(decoded);
+            if (!offered) token.ThrowIfCancellationRequested();
             string temp = cache + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try {
                 Directory.CreateDirectory(directory);
                 var encoder = new PngBitmapEncoder();
                 encoder.Frames.Add(BitmapFrame.Create(decoded));
                 using (var stream = File.Create(temp)) encoder.Save(stream);
-                token.ThrowIfCancellationRequested();
+                if (!offered) token.ThrowIfCancellationRequested();
                 if (File.Exists(cache)) File.Replace(temp, cache, null);
                 else File.Move(temp, cache);
 
@@ -162,10 +205,62 @@ namespace FrameShelf {
         }
 
         public static async Task<BitmapSource> LoadThumbnail(Photo photo, string cacheRoot, CancellationToken token,int edge=320) {
+            // Offline reads may immediately follow a gallery's early display.
+            // Join only the already-offered writes for this photo, before taking
+            // a worker slot. No dispatcher-dependent continuation is required.
+            token.ThrowIfCancellationRequested();
+            if(photo.Missing && photo.Id!=null && cacheRoot!=null) {
+                var writes=WaitForGalleryWritesAsync(cacheRoot,photo.Id);
+                if(!writes.IsCompleted && token.CanBeCanceled) {
+                    var canceled=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    using(token.Register(()=>canceled.TrySetResult(true))) {
+                        await Task.WhenAny(writes,canceled.Task).ConfigureAwait(false);
+                        token.ThrowIfCancellationRequested();
+                    }
+                } else await writes.ConfigureAwait(false);
+            }
+            return await LoadThumbnailCore(photo,cacheRoot,token,edge,null).ConfigureAwait(false);
+        }
+        static async Task<BitmapSource> LoadThumbnailCore(Photo photo,string cacheRoot,CancellationToken token,int edge,Func<BitmapSource,bool> offer) {
             edge=ThumbnailTier(edge);
             await workers.WaitAsync(token).ConfigureAwait(false);
-            try { return await Task.Run(() => Thumbnail(photo, cacheRoot, token,edge), token).ConfigureAwait(false); }
-            finally { workers.Release(); }
+            try {
+                if(offer!=null) {
+                    lock(writesGate) if(stoppingGalleryWrites)throw new OperationCanceledException(token);
+                }
+                return await Task.Run(() => Thumbnail(photo,cacheRoot,token,edge,offer),token).ConfigureAwait(false);
+            } finally { workers.Release(); }
+        }
+        internal static Task<BitmapSource> LoadGalleryThumbnail(Photo photo,string cacheRoot,CancellationToken token,int edge) {
+            if(photo.Id==null || photo.Missing || string.IsNullOrEmpty(cacheRoot))
+                return LoadThumbnail(photo,cacheRoot,token,edge);
+            // Capture a version before asynchronous decode; UI objects are mutable.
+            var snapshot=new Photo { Id=photo.Id, FilePath=photo.FilePath, Identity=photo.Identity,
+                Size=photo.Size, Stamp=photo.Stamp, Missing=photo.Missing };
+            var result=new TaskCompletionSource<BitmapSource>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = CompleteGalleryThumbnail(snapshot,cacheRoot,token,edge,result);
+            return result.Task;
+        }
+        static async Task CompleteGalleryThumbnail(Photo photo,string cacheRoot,CancellationToken token,int edge,TaskCompletionSource<BitmapSource> result) {
+            GalleryWrite write=null;
+            try {
+                var image=await LoadThumbnailCore(photo,cacheRoot,token,edge,bitmap=>{
+                    lock(writesGate) {
+                        if(stoppingGalleryWrites || token.IsCancellationRequested) throw new OperationCanceledException(token);
+                        write=new GalleryWrite(cacheRoot,photo.Id);
+                        pendingWrites.Add(write);
+                        return result.TrySetResult(bitmap);
+                    }
+                }).ConfigureAwait(false);
+                result.TrySetResult(image);
+            } catch(OperationCanceledException) { result.TrySetCanceled(); }
+              catch(Exception ex) {
+                if(!result.TrySetException(ex)) System.Diagnostics.Trace.TraceWarning("Thumbnail persistence: "+ex.GetType().Name);
+            } finally {
+                if(write!=null) {
+                    lock(writesGate) { pendingWrites.Remove(write); write.Done.TrySetResult(true); }
+                }
+            }
         }
     }
     public sealed class Thumb : Image {

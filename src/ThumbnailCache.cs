@@ -47,7 +47,7 @@ namespace FrameShelf {
 
             var entry = new Entry { Id = photo.Id, Path = photo.FilePath, Identity = photo.Identity,
                 Stamp = photo.Stamp, Size = photo.Size, Edge=edge };
-            var image = await Imaging.LoadThumbnail(photo, root, token,edge);
+            var image = await Imaging.LoadGalleryThumbnail(photo, root, token,edge);
             token.ThrowIfCancellationRequested();
             if (image == null || !image.IsFrozen || !entry.Matches(photo)) return image;
 
