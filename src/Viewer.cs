@@ -503,8 +503,8 @@ namespace FrameShelf {
                 else if (e.Key == Key.Left) Step(-1);
                 else if (e.Key == Key.Right) Step(1);
                 else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.None) { if (Find<Button>("Heart").IsEnabled) _ = ToggleCurrentFavorite(); }
-                else if (e.Key == Key.Home) { if (!loadingFavorite) ShowPhoto(0); }
-                else if (e.Key == Key.End) { if (!loadingFavorite) ShowPhoto(sequence.Count - 1); }
+                else if (e.Key == Key.Home) { if (!loadingFavorite && position > 0) ShowPhoto(0); }
+                else if (e.Key == Key.End) { if (!loadingFavorite && position < sequence.Count - 1) ShowPhoto(sequence.Count - 1); }
                 else if (Keyboard.Modifiers == ModifierKeys.Control && (e.Key == Key.D0 || e.Key == Key.NumPad0)) ResetZoom();
                 else if (Keyboard.Modifiers == ModifierKeys.Control && (e.Key == Key.D1 || e.Key == Key.NumPad1)) ShowActualPixels();
                 else if ((Keyboard.Modifiers & ~ModifierKeys.Shift) == ModifierKeys.None &&
