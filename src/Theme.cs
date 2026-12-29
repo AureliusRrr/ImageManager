@@ -223,6 +223,11 @@ namespace FrameShelf {
                 Badge.Visibility=compact || string.IsNullOrEmpty(Suffix.Text)?Visibility.Collapsed:Visibility.Visible;
             }
         }
+        internal static void PresentNavLabels(Button button) {
+            if(!(button.Content is NavContent content))return;
+            Motion.Reposition(content.Label,-6);
+            if(content.Badge.Visibility==Visibility.Visible) Motion.Reposition(content.Badge,-4);
+        }
         internal static void SetNavCompact(Button button,bool compact) { if(button.Content is NavContent content) content.Compact(compact); }
         public static void Nav(Button button, string glyph, string label, bool selected, string suffix = null, bool slide = false) {
             var content=button.Content as NavContent;

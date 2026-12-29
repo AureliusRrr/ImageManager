@@ -30,6 +30,7 @@ namespace FrameShelf {
 
         int sidebarMode = 1;
         bool narrowSidebar;
+        double expandedSidebarOffset;
         readonly Dictionary<string, Button> albumButtons = new Dictionary<string, Button>();
         void ConfigureWorkspace() {
             using (var source = typeof(MainWindow).Assembly.GetManifestResourceStream("FrameShelf.ico")) {
@@ -183,7 +184,7 @@ namespace FrameShelf {
             bool compact=sidebarMode==2;
             foreach(string name in new[]{"BrowseFile","QuickActions","RecentButton","FavoritesButton","LibrarySources","SettingsButton","AlbumFlyout"})
                 Theme.SetNavCompact(Find<Button>(name),compact);
-            foreach(string name in new[]{"BrandLockup","LibraryHeading","ActionsHeading","AlbumHeading","AlbumScroll"})
+            foreach(string name in new[]{"BrandLockup","LibraryHeading","ActionsHeading","AlbumHeading","AlbumNav"})
                 Find<FrameworkElement>(name).Visibility=compact?Visibility.Collapsed:Visibility.Visible;
             var hide=Find<Button>("HidePanel");
             Grid.SetColumn(hide,compact?0:1);
@@ -241,6 +242,9 @@ namespace FrameShelf {
         void SetPanelMode(int mode,bool animate=true) {
             var sidebar=Find<Border>("Sidebar"); var workspace=Find<Grid>("Workspace");
             double oldWidth=sidebar.Visibility==Visibility.Visible?sidebar.Width:0;
+            var scroll=Find<ScrollViewer>("SidebarScroll");
+            int previousMode=sidebarMode;
+            if(previousMode==1 && mode!=1) expandedSidebarOffset=scroll.VerticalOffset;
             sidebarMode=mode;
             double width=mode==0?0:mode==2?64:narrowSidebar?184:246;
             sidebar.Width=width;
@@ -248,9 +252,20 @@ namespace FrameShelf {
             sidebar.Visibility=mode==0?Visibility.Collapsed:Visibility.Visible;
             Find<Button>("ShowPanel").Visibility=mode==0?Visibility.Visible:Visibility.Collapsed;
             ApplySidebarMode();
+            if(previousMode!=mode && mode!=0) {
+                // ScrollToVerticalOffset is queued by WPF; the latest mode supplies
+                // the final offset and no animation completion owns scroll state.
+                scroll.ScrollToVerticalOffset(mode==1?expandedSidebarOffset:0);
+            }
             if(animate) {
                 Motion.Reposition(workspace,oldWidth-width);
-                if(mode!=0) Motion.Fade(Find<StackPanel>("SidebarTop"),.87,180);
+                if(mode==1 && previousMode!=1) {
+                    // Reveal expanded labels without sliding the icons or their
+                    // selection rail out of alignment with the new layout.
+                    foreach(string name in new[]{"BrowseFile","QuickActions","RecentButton","FavoritesButton","LibrarySources","SettingsButton"})
+                        Theme.PresentNavLabels(Find<Button>(name));
+                    foreach(var button in albumButtons.Values) Theme.PresentNavLabels(button);
+                }
             }
         }
         // Keyboard and command-palette shortcuts should never steal a search caret
