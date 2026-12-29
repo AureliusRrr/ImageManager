@@ -30,6 +30,13 @@ namespace FrameShelf {
             if (args.Length == 3 && args[2] == "--measure-thumbnail-viewport") {
                 return MeasureThumbnailViewport(output,fixtures);
             }
+            if (args.Length == 3 && args[2] == "--prepare-continuous-scroll") {
+                PrepareContinuousScroll(output,fixtures).GetAwaiter().GetResult();
+                return 0;
+            }
+            if (args.Length == 3 && args[2] == "--measure-continuous-scroll") {
+                return MeasureContinuousScroll(output,fixtures);
+            }
             if (args.Length == 3 && args[2] == "--measure-thumbnails") {
                 MeasureThumbnails(output, demo).GetAwaiter().GetResult();
                 return 0;
@@ -66,6 +73,7 @@ namespace FrameShelf {
             CheckThumbnailCache(output);
             CheckMemoryThumbnails(output).GetAwaiter().GetResult();
             CheckAdaptiveThumbnails(output).GetAwaiter().GetResult();
+            CheckEarlyThumbnailDurability(output).GetAwaiter().GetResult();
             CheckFavoritePreservesWorkflow(output);
             CheckImageEditCopy(output);
             CheckFavoriteUndo(output, fixtures);
@@ -303,7 +311,11 @@ namespace FrameShelf {
                     } catch (Exception error) { Console.Error.WriteLine(error); app.Shutdown(1); }
                 };
                 int result = app.Run(w);
+                FinishGalleryWrites();
                 if (result != 0) return result;
+                Assert(!Directory.Exists(Path.Combine(data,"thumbs")) ||
+                    Directory.GetFiles(Path.Combine(data,"thumbs"),"*.tmp",SearchOption.AllDirectories).Length==0,
+                    "after WPF dispatcher shutdown, offered writes drain without dangling files");
             }
             using (var reopened = new Library(data)) {
                 var favorites = reopened.List("favorites");
@@ -814,9 +826,214 @@ namespace FrameShelf {
                     } catch(Exception ex) {Console.Error.WriteLine(ex);if(window.IsVisible)window.Close();window.WaitForWork();app.Shutdown(1);}
                 };
                 window.Show();
-                return app.Run();
+                int code=app.Run();FinishGalleryWrites();return code;
             }
         }
+        // Same test harness is copied into the exact 1.3.4 baseline checkout.
+        // Reflection keeps the production implementation free of benchmark switches.
+        static bool ThumbnailWorkersIdle() {
+            var workers=(System.Threading.SemaphoreSlim)typeof(Imaging).GetField("workers",
+                System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic).GetValue(null);
+            return workers.CurrentCount==3;
+        }
+        static Task DrainGalleryWrites() {
+            var method=typeof(Imaging).GetMethod("WaitForGalleryWritesAsync",
+                System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+            return method==null?Task.CompletedTask:(Task)method.Invoke(null,new object[]{null,null});
+        }
+        static void FinishGalleryWrites() {
+            var method=typeof(Imaging).GetMethod("FinishGalleryWrites",
+                System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+            method?.Invoke(null,null);
+        }
+
+        // Distinct synthetic images with a color-coded center (JPEG tolerant), mixed aspect ratios
+        // and spatial detail outside the marker. No actual user files are involved.
+        const int ScrollFixtureCount=240;
+        static byte[] ScrollMarker(int id) {
+            return new byte[]{(byte)(34+(id%8)*26),(byte)(34+((id/8)%8)*26),(byte)(40+(id/64)*42)};
+        }
+        static async Task PrepareContinuousScroll(string output,string fixtures) {
+            Assert(Directory.GetFiles(fixtures).Length==0,"continuous-scroll fixtures begin empty");
+            int[,] sizes={{1440,2160},{2160,1440},{1080,1080},{864,1728},{1600,900},{1280,1600}};
+            for(int n=0;n<ScrollFixtureCount;n++) {
+                int w=sizes[n%6,0],h=sizes[n%6,1];
+                var pixels=new byte[w*h*3];var marker=ScrollMarker(n);
+                for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+                    int i=(y*w+x)*3;
+                    if(x>w/3 && x<w*2/3 && y>h/3 && y<h*2/3){
+                        pixels[i]=marker[0];pixels[i+1]=marker[1];pixels[i+2]=marker[2];
+                    }else{
+                        int tone=((x/7+y/11+n)%2==0)?48:192;
+                        pixels[i]=(byte)((tone+n*13+x/9)%256);
+                        pixels[i+1]=(byte)((tone+x/17+y/13)%256);
+                        pixels[i+2]=(byte)((tone+y/7+n*5)%256);
+                    }
+                }
+                var encoder=new JpegBitmapEncoder{QualityLevel=86};
+                encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(w,h,96,96,PixelFormats.Bgr24,null,pixels,w*3)));
+                using(var f=File.Create(Path.Combine(fixtures,"scroll-"+n.ToString("D3")+".jpg")))encoder.Save(f);
+            }
+            using(var library=new Library(Path.Combine(output,"data"))){
+                library.AddRoot(fixtures);
+                library.Scan(System.Threading.CancellationToken.None);
+                library.SetPref("showSidebar","2");
+                library.SetPref("galleryDensity","2");
+                library.SetPref("thumbnailLayout","1");
+                library.SetPref("gallerySort","Name");
+                var photos=library.List("recent");
+                Assert(photos.Count==ScrollFixtureCount,"indexed all distinct scroll fixtures");
+                var prebuilt=Path.Combine(output,"prebuilt");
+                foreach(int edge in new[]{320,448,640}){
+                    var previews=await Task.WhenAll(photos.Select(photo=>Imaging.LoadThumbnail(photo,prebuilt,System.Threading.CancellationToken.None,edge)));
+                    Assert(previews.All(b=>b!=null && b.IsFrozen && Math.Max(b.PixelWidth,b.PixelHeight)==edge),"prebuilt every thumbnail tier "+edge);
+                }
+                Assert(Directory.GetFiles(prebuilt,"*.png",SearchOption.AllDirectories).Length==ScrollFixtureCount*3,"all disk tiers prebuilt with exact library ids");
+            }
+            var hashes=Directory.GetFiles(fixtures).OrderBy(f=>f).Select(f=>Path.GetFileName(f)+" "+Convert.ToBase64String(Sha256(f)));
+            File.WriteAllLines(Path.Combine(output,"original-sha256.txt"),hashes);
+            Console.WriteLine("SCROLL prepared fixtureBytes="+Directory.GetFiles(fixtures).Sum(f=>new FileInfo(f).Length)+" images="+ScrollFixtureCount);
+        }
+
+        static bool ScrollIdentityMatches(Thumb t) {
+            if(!(t.DataContext is Photo photo) || !(t.Source is BitmapSource source))return false;
+            int id;
+            if(!int.TryParse(Path.GetFileNameWithoutExtension(photo.Name).Replace("scroll-",""),out id))return false;
+            if(id<0||id>=ScrollFixtureCount)return false;
+            var bitmap=new FormatConvertedBitmap(source,PixelFormats.Bgr24,null,0);
+            var pixel=new byte[3];bitmap.CopyPixels(new Int32Rect(bitmap.PixelWidth/2,bitmap.PixelHeight/2,1,1),pixel,3,0);
+            return pixel.Zip(ScrollMarker(id),(a,b)=>Math.Abs(a-b)).All(d=>d<=9);
+        }
+        static double ScrollPercentile(List<double> values,double fraction) {
+            var sorted=values.OrderBy(v=>v).ToArray();
+            return sorted.Length==0?0:sorted[(int)Math.Min(sorted.Length-1,Math.Ceiling(sorted.Length*fraction)-1)];
+        }
+        static int MeasureContinuousScroll(string output,string fixtures) {
+            Program.ConfigureDpi();
+            var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+            Theme.Apply();Theme.Styles();
+            var token=System.Threading.CancellationToken.None;
+            var name=Environment.GetEnvironmentVariable("FRAMESHELF_SCROLL_CASE")??"unknown";
+            int cacheAtStart=Directory.Exists(Path.Combine(output,"data","thumbs"))?Directory.GetFiles(Path.Combine(output,"data","thumbs"),"*.png",SearchOption.AllDirectories).Length:0;
+            Assert(cacheAtStart==(name.StartsWith("disk")?ScrollFixtureCount*3:0),"isolated disk cache at process start "+name);
+            var originalHashes=File.ReadAllLines(Path.Combine(output,"original-sha256.txt"));
+            var deliveredAtClose=new List<Photo>();
+            using(var library=new Library(Path.Combine(output,"data"))){
+                var area=SystemParameters.WorkArea;
+                var window=new MainWindow(library,null){Left=area.Left,Top=area.Top,Width=Math.Min(area.Width,1210),Height=Math.Min(area.Height,790),ShowInTaskbar=false};
+                window.Loaded+=async (s,e)=>{
+                    try {
+                        var gallery=(ListBox)((Grid)window.Content).FindName("Gallery");
+                        await WaitFor(()=>Descendant<Tiles>(gallery)!=null&&gallery.Items.Count==ScrollFixtureCount,"continuous-scroll gallery loaded",400);
+                        var panel=Descendant<Tiles>(gallery);
+                        panel.AlignIndex(0);window.UpdateLayout();
+                        await Task.Delay(100);
+                        Assert(Math.Abs(panel.VerticalOffset)<1,"all cases begin at the same first viewport");
+                        await WaitFor(()=>VisibleThumbs(panel).Count>0&&VisibleThumbs(panel).All(t=>t.Source!=null)&&ThumbnailWorkersIdle(),
+                            "initial viewport settled and background workers idle",400);
+                        Assert(VisibleThumbs(panel).All(ScrollIdentityMatches),"initial thumbnails match unique color-coded originals");
+                        var dpi=VisualTreeHelper.GetDpi(gallery);
+                        Console.WriteLine(FormattableString.Invariant($"SCROLL case={name} dpi={dpi.PixelsPerInchX:F0} viewport={panel.ViewportWidth:F0}x{panel.ViewportHeight:F0} columns={panel.ColumnCount} cacheAtStart={cacheAtStart}"));
+                        var sw=System.Diagnostics.Stopwatch.StartNew();
+                        var intervals=new List<double>();var firstFrames=new List<double>();
+                        var fills=new List<double>();var inputs=new List<double>();var offsets=new List<int>();
+                        double lastRender=-1,pendingInput=-1,lastInput=-1;int missedFrames=0,blank=0,seen=0,finalBlank=0,finalSeen=0;
+                        long peak=0;int checkedImages=0;
+                        Action sampleMemory=()=>{
+                            using(var proc=System.Diagnostics.Process.GetCurrentProcess())peak=Math.Max(peak,proc.WorkingSet64);
+                        };
+                        EventHandler render=(sender,args)=>{
+                            double now=sw.Elapsed.TotalMilliseconds;
+                            if(lastRender>=0&&now>lastRender)intervals.Add(now-lastRender);
+                            lastRender=now;
+                            if(pendingInput>=0){firstFrames.Add(now-pendingInput);pendingInput=-1;}
+                        };
+                        CompositionTarget.Rendering+=render;
+                        try{
+                            for(int burst=0;burst<4;burst++){
+                                // Four forward/reverse traces, continuous input every ~30 ms, never await
+                                // thumbnails between inputs. Only the final viewport of each burst settles.
+                                double start=panel.VerticalOffset;
+                                double max=panel.ExtentHeight-panel.ViewportHeight;
+                                double direction=burst%2==0?1:-1;
+                                if(burst==1||burst==3)start=Math.Max(start,max*.55);
+                                if(burst==2)start=Math.Min(start,max*.2);
+                                int[] trace=Enumerable.Range(1,20).Concat(Enumerable.Range(6,14).Reverse()).Concat(Enumerable.Range(7,21)).ToArray();
+                                double step=panel.ViewportHeight*.55;
+                                for(int input=0;input<trace.Length;input++){
+                                    int movement=trace[input];
+                                    double now=sw.Elapsed.TotalMilliseconds;
+                                    if(lastInput>=0)inputs.Add(now-lastInput);
+                                    lastInput=now;
+                                    if(pendingInput>=0)missedFrames++;
+                                    pendingInput=now;
+                                    panel.SetVerticalOffset(Math.Max(0,Math.Min(max,start+direction*movement*step)));
+                                    window.UpdateLayout();
+                                    offsets.Add((int)Math.Round(panel.VerticalOffset));
+                                    var current=VisibleThumbs(panel);
+                                    if(current.Count==0)throw new InvalidOperationException("No visible viewport after continuous scroll");
+                                    seen+=current.Count;blank+=current.Count(t=>t.Source==null);
+                                    sampleMemory();
+                                    // Do not impose a full input interval on final-viewport timing.
+                                    if(input<trace.Length-1)await Task.Delay(30);
+                                }
+                                double end=lastInput;
+                                var final=VisibleThumbs(panel);
+                                finalSeen+=final.Count;finalBlank+=final.Count(t=>t.Source==null);
+                                Func<bool> settled=()=>VisibleThumbs(panel).Count>0&&VisibleThumbs(panel).All(t=>t.Source!=null);
+                                for(int attempt=0;attempt<1000&&!settled();attempt++)await Task.Delay(5);
+                                Assert(settled(),"continuous-scroll final viewport fills");
+                                double fill=Math.Max(0,sw.Elapsed.TotalMilliseconds-end);
+                                fills.Add(fill);
+                                final=VisibleThumbs(panel);
+                                Assert(final.All(ScrollIdentityMatches),"final viewport source identity matches every color-coded file");
+                                checkedImages+=final.Count;
+                                sampleMemory();
+                                Console.WriteLine(FormattableString.Invariant($"SCROLL burst={burst} finalVisible={final.Count} settleMs={fill:F1} finalOffset={panel.VerticalOffset:F0}"));
+                                await WaitFor(()=>ThumbnailWorkersIdle(),"all thumbnail work drains after final viewport",400);
+                                await Task.Delay(80);
+                                lastInput=-1;lastRender=-1;
+                            }
+                        } finally {CompositionTarget.Rendering-=render;}
+                        using(var hash=System.Security.Cryptography.SHA256.Create())
+                            Console.WriteLine("SCROLL traceHash="+Convert.ToBase64String(hash.ComputeHash(System.Text.Encoding.UTF8.GetBytes(string.Join(",",offsets))))+" count="+offsets.Count);
+                        Console.WriteLine(FormattableString.Invariant($"SCROLL summary case={name} liveBlank={blank}/{seen} finalBlank={finalBlank}/{finalSeen} finalFillMedianMs={ScrollPercentile(fills,.5):F1} finalFillP95Ms={ScrollPercentile(fills,.95):F1} renderP95Ms={ScrollPercentile(intervals,.95):F1} firstRenderP95Ms={ScrollPercentile(firstFrames,.95):F1} firstRenderSamples={firstFrames.Count} missedRenderInputs={missedFrames} cadenceP95Ms={ScrollPercentile(inputs,.95):F1} peakWorkingSetMiB={peak/1048576.0:F1} verifiedFinalImages={checkedImages}"));
+                        await DrainGalleryWrites();
+                        var cache=Path.Combine(output,"data","thumbs");
+                        var cached=Directory.Exists(cache)?Directory.GetFiles(cache,"*.png",SearchOption.AllDirectories):new string[0];
+                        int temp=Directory.Exists(cache)?Directory.GetFiles(cache,"*.tmp",SearchOption.AllDirectories).Length:0;
+                        Console.WriteLine("SCROLL diskAfter="+cached.Length+" bytes="+cached.Sum(f=>new FileInfo(f).Length)+" danglingTemp="+temp);
+                        Assert(temp==0,"no unfinished temporary thumbnail files after worker drain");
+                        Assert(originalHashes.SequenceEqual(Directory.GetFiles(fixtures).OrderBy(f=>f).Select(f=>Path.GetFileName(f)+" "+Convert.ToBase64String(Sha256(f)))),"all 240 original file hashes unchanged");
+                        // Start another visible decode after the timed trace, then close
+                        // as soon as this source is visible (without waiting on PNG writes).
+                        var target=gallery.Items.Cast<Photo>().FirstOrDefault(p=> !Directory.Exists(Path.Combine(cache,p.Id)))
+                            ?? (Photo)gallery.Items[gallery.Items.Count-1];
+                        int targetIndex=gallery.Items.IndexOf(target);
+                        panel.AlignIndex(targetIndex);window.UpdateLayout();
+                        await WaitFor(()=>VisibleThumbs(panel).Any(t=>((Photo)t.DataContext).Id==target.Id && ScrollIdentityMatches(t)),
+                            "new visible source before immediate close",400);
+                        deliveredAtClose.AddRange(VisibleThumbs(panel).Where(ScrollIdentityMatches)
+                            .Select(t=>((Photo)t.DataContext)));
+                        Assert(deliveredAtClose.Count>0,"close fixture captured visible thumbnail identities");
+                        window.Close();window.WaitForWork();app.Shutdown(0);
+                    }catch(Exception ex){Console.Error.WriteLine(ex);if(window.IsVisible)window.Close();window.WaitForWork();app.Shutdown(1);}
+                };
+                window.Show();int code=app.Run();FinishGalleryWrites();
+                if(code!=0)return code;
+                var reopenedRoot=Path.Combine(output,"data","thumbs");
+                foreach(var photo in deliveredAtClose) {
+                    var offline=new Photo{Id=photo.Id,FilePath=photo.FilePath,Stamp=photo.Stamp,Size=photo.Size,Missing=true};
+                    var bitmap=Imaging.LoadThumbnail(offline,reopenedRoot,token,640).GetAwaiter().GetResult();
+                    Assert(bitmap!=null && bitmap.IsFrozen,"visible-at-close thumbnail remains durable on reopen");
+                }
+                Assert(Directory.GetFiles(reopenedRoot,"*.tmp",SearchOption.AllDirectories).Length==0,
+                    "immediate close leaves no unfinished temp previews");
+                Console.WriteLine("SCROLL close/reopen verified="+deliveredAtClose.Count);
+                return code;
+            }
+        }
+
         static bool ThumbnailAdequate(Thumb thumb,Tiles panel,DpiScale dpi) {
             if(!(thumb.Source is BitmapSource b))return false;
             var rect=thumb.TransformToAncestor(panel).TransformBounds(VisualTreeHelper.GetContentBounds(thumb));
@@ -914,6 +1131,7 @@ namespace FrameShelf {
                 "larger cards receive more decoded source pixels");
             Assert(ReferenceEquals(high,await cache.Load(photo,token,320)),
                 "a high-tier memory preview satisfies a smaller card without decoding");
+            await DrainGalleryWrites();
             string directory=Path.Combine(root,photo.Id);
             Assert(Directory.GetFiles(directory,"*.png").Length==3,"tiers preserve the old 320px cache");
             var fresh=new ThumbnailCache(root);
@@ -927,12 +1145,54 @@ namespace FrameShelf {
             }
             photo.Missing=false;
             photo.Stamp++;
-            Assert((await cache.Load(photo,token,448)).PixelHeight==448 &&
-                Directory.GetFiles(directory,"*.png").Length==1,"new metadata invalidates all previous disk tiers");
+            Assert((await cache.Load(photo,token,448)).PixelHeight==448,"new thumbnail version decodes");
+            await DrainGalleryWrites();
+            Assert(Directory.GetFiles(directory,"*.png").Length==1,"new metadata invalidates all previous disk tiers");
             bool canceled=false;
             try {await fresh.Load(photo,new System.Threading.CancellationToken(true),640);}
             catch(OperationCanceledException){canceled=true;}
             Assert(canceled && hash.SequenceEqual(Sha256(source)),"tier cancellation and durable cache never modify source bytes");
+        }
+
+        static async Task CheckEarlyThumbnailDurability(string output) {
+            string root=Path.Combine(output,"early-gallery-cache");
+            var token=System.Threading.CancellationToken.None;
+            byte[] bytes=File.ReadAllBytes(Path.Combine(output,"portrait.png"));
+            var cache=new ThumbnailCache(root);
+            // Each returned image may still be encoding. Immediately cancel the
+            // card's request and disconnect the original before going offline.
+            for(int i=0;i<12;i++) {
+                string path=Path.Combine(output,"early-source-"+i+".png");
+                File.WriteAllBytes(path,bytes);
+                var photo=Photo.Temporary(path);photo.Id=Guid.NewGuid().ToString("N");
+                using(var canceled=new System.Threading.CancellationTokenSource()) {
+                    var visible=await cache.Load(photo,canceled.Token,i%2==0?320:640);
+                    Assert(visible!=null&&visible.IsFrozen,"gallery receives immutable thumbnail");
+                    canceled.Cancel();
+                    File.Move(path,path+".offline");
+                    photo.Missing=true;
+                    var reopened=new ThumbnailCache(root);
+                    var offline=await reopened.Load(photo,token,640);
+                    Assert(offline!=null && offline.PixelHeight==visible.PixelHeight,
+                        "offline read immediately after gallery handoff joins durable write");
+                }
+                File.Move(path+".offline",path);photo.Missing=false;
+                Assert(bytes.SequenceEqual(File.ReadAllBytes(path)),"early display preserves disconnected original bytes");
+            }
+            // Independent windows must not misattribute a newer version to an
+            // old request, and closing does not require a UI dispatcher to finish.
+            var p=Photo.Temporary(Path.Combine(output,"early-source-0.png"));p.Id=Guid.NewGuid().ToString("N");
+            var old=await cache.Load(p,token,640);
+            p.Stamp++;
+            var fresh=await new ThumbnailCache(root).Load(p,token,448);
+            Assert(old.PixelHeight==640&&fresh.PixelHeight==448,"version and tier remain isolated during persistence");
+            await DrainGalleryWrites();
+            var directory=Path.Combine(root,p.Id);
+            Assert(Directory.GetFiles(directory,"*.png").Any(x=>Path.GetFileName(x).StartsWith(p.Stamp+"-")),
+                "old persistence cannot delete newer preview");
+            Assert(Directory.GetFiles(root,"*.tmp",SearchOption.AllDirectories).Length==0,
+                "all gallery writes finish without temporary files");
+            Console.WriteLine("EARLY gallery: 12 immediate disconnect/cancellation checks, version isolation and drain passed");
         }
 
         static void CheckThumbnailCache(string output) {

@@ -22,6 +22,7 @@ namespace FrameShelf {
                     window.Loaded += (s,e) => window.StartUpdateChecks();
                     int exitCode = app.Run(window);
                     window.WaitForWork();
+                    Imaging.FinishGalleryWrites();
                     return exitCode;
                 }
             } catch (Exception error) {

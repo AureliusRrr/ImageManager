@@ -73,6 +73,46 @@ jobs:
             & $exe $fixtures (Join-Path $PWD 'prototype\art') --measure-thumbnail-viewport
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: Measure continuous WPF scrolling and disk persistence
+        if: github.ref_name == 'codex/frameshelf-early-gallery-20261229' || github.head_ref == 'codex/frameshelf-early-gallery-20261229'
+        run: |
+          $smoke = Join-Path $PWD 'out\smoke\FrameShelf.exe'
+          $fixtures = Join-Path $env:RUNNER_TEMP ('frameshelf-scroll-' + [Guid]::NewGuid().ToString('N'))
+          $art = Join-Path $PWD 'prototype\art'
+          & $smoke $fixtures $art --prepare-continuous-scroll
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $data = Join-Path $fixtures 'data'
+          $baselineData = Join-Path $fixtures 'baseline-data'
+          $thumbs = Join-Path $data 'thumbs'
+          $prebuilt = Join-Path $fixtures 'prebuilt'
+          Copy-Item -LiteralPath $data -Destination $baselineData -Recurse
+          $base = Join-Path $env:RUNNER_TEMP 'frameshelf-scroll-baseline'
+          $baselineSha = '88b68ce184bbc4355ed600ffc91e3246e7799d2b'
+          git fetch --depth 1 origin $baselineSha
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git archive -o "$base.zip" $baselineSha
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath "$base.zip" -DestinationPath $base
+          Copy-Item -LiteralPath (Join-Path $PWD 'tests\Smoke.cs') -Destination (Join-Path $base 'tests\Smoke.cs') -Force
+          $baselineExe = & (Join-Path $base 'build.ps1') -SmokeTest
+          $expectedTrace = $null
+          foreach ($case in 'coldA','earlyA','earlyB','coldB','diskA') {
+            # Reset all persisted library preferences and navigation, not just thumbnails.
+            Remove-Item -LiteralPath $data -Recurse -Force
+            Copy-Item -LiteralPath $baselineData -Destination $data -Recurse
+            if ($case.StartsWith('disk')) { Copy-Item -LiteralPath $prebuilt -Destination $thumbs -Recurse }
+            $env:FRAMESHELF_SCROLL_CASE = $case
+            $exe = if ($case.StartsWith('cold')) {$baselineExe} else {$smoke}
+            Write-Output "SCROLL FRESH PROCESS case=$case; app cache controlled, OS file cache uncontrolled"
+            & $exe $fixtures $art --measure-continuous-scroll | Tee-Object -Variable caseLog
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $trace = @($caseLog | Where-Object { $_ -match '^SCROLL traceHash=' })
+            if ($trace.Count -ne 1) { throw 'Missing exact scroll path checksum.' }
+            if ($null -eq $expectedTrace) { $expectedTrace = $trace[0] }
+            elseif ($trace[0] -ne $expectedTrace) { throw "Scroll position sequence differed: $case" }
+          }
+          Write-Output "SCROLL identical position checksum across all process cases: $expectedTrace"
+          Remove-Item -LiteralPath $fixtures -Recurse -Force
       - name: Upload tested Windows build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -115,7 +155,7 @@ jobs:
           $legacy = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy'
           $release = Join-Path $env:RUNNER_TEMP 'frameshelf-release'
           # Catch installer compile failures before rebuilding the three migration fixtures.
-          .\packaging\build-inno.ps1 -ReleaseVersion 1.3.4 -ReleaseDirectory $release
+          .\packaging\build-inno.ps1 -ReleaseVersion 1.3.5 -ReleaseDirectory $release
           $upgrade = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade'
           $oldSource = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy-source'
           $oldZip = "$oldSource.zip"
@@ -131,26 +171,26 @@ jobs:
           Expand-Archive -LiteralPath "$first.zip" -DestinationPath $first
           & (Join-Path $first 'packaging\build-inno.ps1') -ReleaseVersion 1.1.9 -ReleaseDirectory (Join-Path $env:RUNNER_TEMP 'frameshelf-first-inno')
           $baseline = Join-Path $env:RUNNER_TEMP 'frameshelf-baseline-source'
-          git archive -o "$baseline.zip" a6373c80659206f1bbeeaf83f7897d66e8346751
+          git archive -o "$baseline.zip" 88b68ce184bbc4355ed600ffc91e3246e7799d2b
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive -LiteralPath "$baseline.zip" -DestinationPath $baseline
-          & (Join-Path $baseline 'packaging\build-inno.ps1') -ReleaseVersion 1.3.3 -ReleaseDirectory (Join-Path $env:RUNNER_TEMP 'frameshelf-baseline')
+          & (Join-Path $baseline 'packaging\build-inno.ps1') -ReleaseVersion 1.3.4 -ReleaseDirectory (Join-Path $env:RUNNER_TEMP 'frameshelf-baseline')
 
       - name: Verify the welcome wizard, custom path, upgrades, and uninstall
         run: |
-          $setup = Join-Path $env:RUNNER_TEMP 'frameshelf-release\FrameShelf-1.3.4-x64-Setup.exe'
+          $setup = Join-Path $env:RUNNER_TEMP 'frameshelf-release\FrameShelf-1.3.5-x64-Setup.exe'
           $previous = Join-Path $env:RUNNER_TEMP 'frameshelf-upgrade\FrameShelf-1.1.16-x64-Setup.exe'
           $delivered = Join-Path $env:RUNNER_TEMP 'frameshelf-delivered\FrameShelf-1.1.16-x64-Setup.exe'
           $legacy = Join-Path $env:RUNNER_TEMP 'frameshelf-legacy\FrameShelf-1.1.8-x64.msi'
           $first = Join-Path $env:RUNNER_TEMP 'frameshelf-first-inno\FrameShelf-1.1.9-x64-Setup.exe'
-          $baseline = Join-Path $env:RUNNER_TEMP 'frameshelf-baseline\FrameShelf-1.3.3-x64-Setup.exe'
+          $baseline = Join-Path $env:RUNNER_TEMP 'frameshelf-baseline\FrameShelf-1.3.4-x64-Setup.exe'
           .\tests\InnoInstaller.ps1 -Setup $setup -PreviousInno $previous -DeliveredInno $delivered -LegacyMsi $legacy -FirstInno $first -BaselineInno $baseline
       - name: Upload tested x64 installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FrameShelf-Installer-x64
           path: |
-            ${{ runner.temp }}/frameshelf-release/FrameShelf-1.3.4-x64-Setup.exe
+            ${{ runner.temp }}/frameshelf-release/FrameShelf-1.3.5-x64-Setup.exe
             ${{ runner.temp }}/frameshelf-release/frameshelf-version.txt
           if-no-files-found: error
       - name: Upload installer failure logs
