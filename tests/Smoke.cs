@@ -2053,6 +2053,14 @@ namespace FrameShelf {
             Click(actual);
             await WaitFor(() => Math.Abs(DrawnDeviceWidth(image, stage) - width) < 4 &&
                 ((string)fit.Content).StartsWith("100%"), "1:1 renders the decoded panorama at its original device pixel scale");
+            // A one-image folder is both endpoints. Repeated navigation must not discard
+            // a fully decoded image, interrupt inspection, or start another read.
+            var inspectedImage = image.Source;
+            foreach (var key in new[] { Key.Home, Key.End, Key.End, Key.Home }) {
+                Press(stage, key);
+                Assert(ReferenceEquals(inspectedImage, image.Source) && ((string)fit.Content).StartsWith("100%"),
+                    "endpoint navigation preserves the displayed original and 1:1 zoom: " + key);
+            }
             double originalWindowWidth = window.Width;
             try {
                 window.Width = originalWindowWidth - 90;
@@ -2074,6 +2082,15 @@ namespace FrameShelf {
             await WaitFor(() => (image.Source as BitmapSource)?.PixelWidth == 32 && actual.IsEnabled, "small image is ready");
             Click(actual);
             await WaitFor(() => Math.Abs(DrawnDeviceWidth(image, stage) - 32) < 1, "1:1 shrinks an upscaled small image back to 32 pixels");
+            var strip = (ListBox)shell.FindName("Film");
+            var name = (TextBlock)shell.FindName("ImageName");
+            await WaitFor(() => strip.Items.Count == 2, "external folder shows both navigation targets");
+            Press(stage, Key.Home);
+            await WaitFor(() => name.Text == Path.GetFileName(path) && image.Source is BitmapSource && strip.SelectedIndex == 0,
+                "Home still jumps from the last photo to the first");
+            Press(stage, Key.End);
+            await WaitFor(() => name.Text == Path.GetFileName(smallPath) && (image.Source as BitmapSource)?.PixelWidth == 32 && strip.SelectedIndex == 1,
+                "End still jumps from the first photo to the last");
             Press(stage, Key.Escape);
             await WaitFor(() => !full.IsVisible, "small image returns to the gallery");
         }
