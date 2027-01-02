@@ -18,6 +18,8 @@ namespace FrameShelf {
         [STAThread]
         public static int Main(string[] args) {
             string output = Path.GetFullPath(args[0]);
+            if (args.Length == 2 && (args[1] == "--continuity" || args[1] == "--continuity-before"))
+                return RunContinuity(output, args[1] == "--continuity-before");
             string demo = Path.GetFullPath(args[1]);
             Directory.CreateDirectory(output);
             string fixtures = Directory.CreateDirectory(Path.Combine(output, "pictures")).FullName;
@@ -306,6 +308,7 @@ namespace FrameShelf {
                                     }
                                     finally { settingsWindow.Close(); settingsWindow.WaitForWork(); }
                                 }
+                                await CheckBrowsingContinuity(output);
                                 app.Shutdown(0);
                             } catch (Exception error) { Console.Error.WriteLine(error); app.Shutdown(1); }
                         };
@@ -904,8 +907,205 @@ namespace FrameShelf {
             Console.WriteLine("SCROLL prepared fixtureBytes="+Directory.GetFiles(fixtures).Sum(f=>new FileInfo(f).Length)+" images="+ScrollFixtureCount);
         }
 
-        static bool ScrollIdentityMatches(Thumb t) {
-            if(!(t.DataContext is Photo photo) || !(t.Source is BitmapSource source))return false;
+        // A second connection holds the writer slot only while the input events
+        // are dispatched. This makes the pending-save path independent of disk speed.
+        static async Task FavoriteThenKey(MainWindow window, Library library, params Key[] keys) {
+            string label = string.Join(" → ", keys);
+            var shell = (Grid)window.Content;
+            var stage = (Grid)shell.FindName("CanvasArea");
+            var film = (ListBox)shell.FindName("Film");
+            var original = (Photo)film.SelectedItem;
+            bool saved = !original.Favorite;
+            using (var writer = new Database(Path.Combine(library.Home, "library.sqlite"))) {
+                writer.Transaction(() => {
+                    Press(stage, Key.F);
+                    Assert(!film.IsEnabled, "favorite save is in flight before " + label);
+                    foreach (var key in keys) Press(stage, key);
+                });
+            }
+            await WaitFor(() => film.IsEnabled && library.ById(original.Id).Favorite == saved,
+                "save targets the original picture despite " + label);
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
+
+        static int RunContinuity(string output, bool baseline) {
+            Program.ConfigureDpi();
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Theme.Apply(); Theme.Styles();
+            app.Startup += async (s, e) => {
+                try { await CheckBrowsingContinuity(output, baseline); app.Shutdown(0); }
+                catch (Exception error) { Console.Error.WriteLine(error); app.Shutdown(1); }
+            };
+            int result = app.Run();
+            FinishGalleryWrites();
+            return result;
+        }
+
+        // The first WPF rendering callback that observes the requested bitmap,
+        // not monitor presentation time or a claim about sustained frame rate.
+        static async Task MeasureViewerKeys(Grid stage, ListBox film, Image full) {
+            var samples = new List<double>();
+            int start = film.SelectedIndex;
+            foreach (var direction in new[] { 1, -1 }) {
+                samples.Clear();
+                for (int i = 0; i < 16; i++) {
+                    int target = film.SelectedIndex + direction;
+                    var photo = (Photo)film.Items[target];
+                    var ready = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var clock = new System.Diagnostics.Stopwatch();
+                    EventHandler render = (sender, args) => {
+                        if (film.SelectedIndex != target || full.Source == null) return;
+                        double elapsed = clock.Elapsed.TotalMilliseconds;
+                        if (!MarkerMatches(photo,full.Source as BitmapSource))
+                            ready.TrySetException(new InvalidOperationException("Wrong rendered picture: " + photo.Name));
+                        else ready.TrySetResult(elapsed);
+                    };
+                    CompositionTarget.Rendering += render;
+                    try {
+                        clock.Start();
+                        Press(stage, direction > 0 ? Key.Right : Key.Left);
+                        if (await Task.WhenAny(ready.Task, Task.Delay(5000)) != ready.Task)
+                            throw new TimeoutException("No matching WPF render for " + photo.Name);
+                        samples.Add(await ready.Task);
+                    } finally { CompositionTarget.Rendering -= render; }
+                }
+                Console.WriteLine(FormattableString.Invariant($"WPF_KEY direction={direction} samples={samples.Count} medianMs={ScrollPercentile(samples,.5):F2} maxMs={samples.Max():F2} verifiedPixels=true"));
+            }
+            Assert(film.SelectedIndex == start, "measured key sequence returns to starting picture");
+        }
+
+        static async Task CheckBrowsingContinuity(string output, bool baseline = false) {
+            string home = Path.Combine(output, "continuity");
+            string root = Directory.CreateDirectory(Path.Combine(home, "images")).FullName;
+            var hashes = new Dictionary<string,byte[]>();
+            for (int i = 0; i < 96; i++) {
+                var folder = Directory.CreateDirectory(Path.Combine(root, i < 48 ? "north" : "south"));
+                string path = Path.Combine(folder.FullName, "scroll-" + i.ToString("D3") + ".png");
+                int width = i % 2 == 0 ? 768 : 1280, height = 1024;
+                var pixels = new byte[3 * width * height];
+                var marker = ScrollMarker(i);
+                for (int j = 0; j < pixels.Length; j += 3) {
+                    pixels[j] = marker[0]; pixels[j+1] = marker[1]; pixels[j+2] = marker[2];
+                }
+                var png = new PngBitmapEncoder();
+                png.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width,height,96,96,PixelFormats.Bgr24,null,pixels,width*3)));
+                using (var file = File.Create(path)) png.Save(file);
+                hashes.Add(path, Sha256(path));
+            }
+            using (var library = new Library(Path.Combine(home, "data"))) {
+                library.AddRoot(root);
+                library.Scan(System.Threading.CancellationToken.None);
+                library.SetPref("gallerySort", "Name");
+                library.Favorite(library.List("recent").Select(p => p.Id), true);
+                var window = new MainWindow(library, null) { Width = 720, Height = 540, ShowInTaskbar = false };
+                window.Show();
+                try {
+                    var shell = (Grid)window.Content;
+                    var gallery = (ListBox)shell.FindName("Gallery");
+                    var search = (TextBox)shell.FindName("SearchBox");
+                    var viewer = (Grid)shell.FindName("ViewerPage");
+                    var stage = (Grid)shell.FindName("CanvasArea");
+                    var full = (Image)shell.FindName("FullImage");
+                    var film = (ListBox)shell.FindName("Film");
+                    await WaitFor(() => gallery.Items.Count == 96 && Descendant<Tiles>(gallery) != null,
+                        "narrow gallery imports both synthetic folders");
+                    var panel = Descendant<Tiles>(gallery);
+                    Func<bool> settled = () => VisibleThumbs(panel).Count != 0 && VisibleThumbs(panel).All(ScrollIdentityMatches);
+                    await WaitFor(settled, "cold thumbnails match their own color markers");
+                    search.Text = "folder:south";
+                    await WaitFor(() => gallery.Items.Count == 48 && ((Photo)gallery.Items[0]).Name == "scroll-048.png",
+                        "folder query switches to the second set");
+                    search.Text = "folder:north";
+                    await WaitFor(() => gallery.Items.Count == 48 && ((Photo)gallery.Items[0]).Name == "scroll-000.png",
+                        "folder query returns to the first set");
+                    Click((Button)shell.FindName("FavoritesButton"));
+                    await WaitFor(() => library.Pref("page") == "favorites" && gallery.Items.Count == 48,
+                        "favorites retain the folder filter");
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    panel.AlignIndex(16);
+                    window.UpdateLayout();
+                    await WaitFor(settled, "initial viewport fills before reversing direction");
+                    string anchor = ((Photo)gallery.Items[panel.FirstIndex]).Id;
+                    var host = (ContentControl)shell.FindName("SettingsHost");
+                    foreach (int mode in new[] { 1, 2, 0 }) {
+                        panel.AlignIndex(16);
+                        window.UpdateLayout();
+                        Click((Button)shell.FindName("SettingsButton"));
+                        await WaitFor(() => host.IsVisible, "open appearance over filtered results");
+                        var layout = (Grid)host.Content;
+                        var body = Logical<ContentControl>(layout).Single(c => c.Name == "SettingsBody");
+                        Logical<ListBox>(body).Single(c => c.Name == "AppearanceTheme").SelectedIndex = mode == 1 ? 2 : 1;
+                        Logical<ListBox>(body).Single(c => c.Name == "AppearanceThumbnailLayout").SelectedIndex = mode;
+                        window.UpdateLayout();
+                        Click(Logical<Button>(layout).Single(c => c.Name == "SettingsBack"));
+                        await WaitFor(() => !host.IsVisible, "settings return to the narrow grid");
+                        await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        Console.WriteLine($"WPF_LAYOUT mode={mode} first={panel.FirstIndex} matched={((Photo)gallery.Items[panel.FirstIndex]).Id == anchor}");
+                        if (!baseline) Assert(Tiles.GetThumbnailLayout(gallery) == mode && ((Photo)gallery.Items[panel.FirstIndex]).Id == anchor,
+                            "layout " + mode + " restores the same first picture after changing row height");
+                    }
+                    foreach (var index in new[] { 32, 40, 24, 0, 16 }) {
+                        panel.AlignIndex(index);
+                        window.UpdateLayout();
+                    }
+                    panel.SetVerticalOffset(panel.VerticalOffset + 12);
+                    window.UpdateLayout();
+                    await WaitFor(settled, "warm viewport matches every marker after reversing direction");
+                    int first = panel.FirstIndex;
+                    double before = panel.VerticalOffset;
+                    var next = (Photo)gallery.Items[first + 1];
+                    var container = (ListBoxItem)gallery.ItemContainerGenerator.ContainerFromIndex(first);
+                    var heart = Descendant<Button>(container);
+                    Assert(first > 0 && heart.Name == "QuickHeart" && heart.IsVisible, "visible anchor exposes its favorite toggle");
+                    Click(heart);
+                    await WaitFor(() => gallery.Items.Count == 47, "quick heart removes one filtered favorite");
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    double after = panel.VerticalOffset;
+                    bool keptRow = Math.Abs(after - before) < 1 && ((Photo)gallery.Items[panel.FirstIndex]).Id == next.Id;
+                    Click((Button)shell.FindName("UndoFavorite"));
+                    await WaitFor(() => gallery.Items.Count == 48, "undo restores the filtered favorite");
+                    await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    double undo = panel.VerticalOffset;
+                    gallery.SelectedIndex = first;
+                    Press(gallery, Key.Enter);
+                    await WaitFor(() => full.Source != null, "filtered picture opens");
+                    foreach (var key in new[] { Key.Right, Key.Right, Key.Left }) Press(stage, key);
+                    await WaitFor(() => full.Source != null && (film.SelectedItem as Photo)?.Id == next.Id,
+                        "viewer settles on the last requested picture");
+                    Assert(MarkerMatches(next,full.Source as BitmapSource), "decoded pixels match the selected filmstrip entry");
+                    await MeasureViewerKeys(stage,film,full);
+                    Wheel(stage,120);
+                    Assert(((ScaleTransform)((TransformGroup)full.RenderTransform).Children[0]).ScaleX > 1, "wheel zooms the current photo");
+                    var originalSource = full.Source;
+                    await FavoriteThenKey(window,library,Key.Right,Key.Left);
+                    Assert(ReferenceEquals(originalSource,full.Source) && ((ScaleTransform)((TransformGroup)full.RenderTransform).Children[0]).ScaleX > 1,
+                        "reversed navigation during save does not reload or reset zoom");
+                    await FavoriteThenKey(window,library,Key.Right);
+                    bool advanced = film.SelectedIndex == first + 2;
+                    await WaitFor(() => full.Source != null, "viewer settles after favorite and Right");
+                    var successor = (Photo)film.Items[first + 3];
+                    await FavoriteThenKey(window,library,Key.Escape);
+                    bool returned = !viewer.IsVisible;
+                    Console.WriteLine(FormattableString.Invariant($"CONTINUITY first={first} offset={before:F1} removed={after:F1} undo={undo:F1} F+Right={advanced} F+Esc={returned}"));
+                    Assert(hashes.All(pair => pair.Value.SequenceEqual(Sha256(pair.Key))), "browsing leaves all 96 originals byte-for-byte intact");
+                    if (baseline) return;
+                    Assert(keptRow && Math.Abs(undo - before) < 1, "removing the anchor and undoing preserve the partial row");
+                    Assert(advanced && returned, "favorite saves retain subsequent navigation and return requests");
+                    await WaitFor(() => (gallery.SelectedItem as Photo)?.Id == successor.Id &&
+                        gallery.ItemContainerGenerator.ContainerFromItem(gallery.SelectedItem) is ListBoxItem,
+                        "leaving a removed favorite reveals its next surviving neighbor");
+                    Assert(library.ById(next.Id).Favorite && gallery.Items.Count == 47,
+                        "rapid reversals only change the intended favorites");
+                    await WaitFor(settled, "returned viewport fully populated with correct PNGs");
+                    await CaptureSurface(shell, "continuity-return");
+                } finally { window.Close(); window.WaitForWork(); }
+            }
+        }
+
+        static bool ScrollIdentityMatches(Thumb t) => MarkerMatches(t.DataContext as Photo, t.Source as BitmapSource);
+
+        static bool MarkerMatches(Photo photo, BitmapSource source) {
+            if(photo == null || source == null)return false;
             int id;
             if(!int.TryParse(Path.GetFileNameWithoutExtension(photo.Name).Replace("scroll-",""),out id))return false;
             if(id<0||id>=ScrollFixtureCount)return false;

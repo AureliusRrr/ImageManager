@@ -245,18 +245,34 @@ namespace FrameShelf {
         }
 
         void Step(int delta) {
-            if (!loadingFavorite && position + delta >= 0 && position + delta < sequence.Count)
-                ShowPhoto(position + delta);
+            NavigateViewer((pendingViewerIndex ?? position) + delta);
+        }
+
+        // Keep the save bound to the displayed photo. Coalesce input until its
+        // transaction succeeds, without decoding intermediate or reversed steps.
+        int? pendingViewerIndex;
+        bool returnAfterFavorite;
+
+        void NavigateViewer(int index) {
+            if (returnAfterFavorite || index < 0 || index >= sequence.Count) return;
+            if (loadingFavorite) pendingViewerIndex = index == position ? (int?)null : index;
+            else if (index != position) ShowPhoto(index);
         }
 
         void CloseViewer() {
-            if (position < 0 || loadingFavorite) return;
+            if (position < 0) return;
+            if (loadingFavorite) { returnAfterFavorite = true; return; }
             SetViewerFullscreen(false);
             SetImageInfo(false);
             pictureRequest?.Cancel();
             siblingRequest?.Cancel();
             var target = Current;
             bool wasExternal = external;
+            // In Favorites and albums an unstarred photo leaves the result.
+            // Continue at its next surviving neighbor, or go back at the end.
+            if (!wasExternal && page != Recent && !target.Favorite)
+                target = sequence.Skip(position + 1).FirstOrDefault(p => p.Favorite)
+                    ?? sequence.Take(position).LastOrDefault(p => p.Favorite) ?? target;
             loadVersion++;
             ResetZoom();
             full.Source = null;
@@ -315,6 +331,7 @@ namespace FrameShelf {
         async Task ToggleCurrentFavorite() {
             var photo = Current;
             if (photo == null || loadingFavorite) return;
+            bool committed = false;
             loadingFavorite = true; UpdateHeart(); film.IsEnabled = false;
             try {
                 bool add = !photo.Favorite;
@@ -323,11 +340,22 @@ namespace FrameShelf {
                 photo.Id = saved.Id; photo.Added = saved.Added; photo.Favorite = saved.Favorite; photo.Missing = saved.Missing;
                 if (!external) library.SetPref("viewer", saved.Id);
                 UpdateWatches();
+                committed = true;
             } catch (Exception error) {
                 if (!closing) MessageBox.Show(this, error.Message, "收藏失败");
             } finally {
-                loadingFavorite = false;
-                if (!closing) { film.IsEnabled = true; UpdateHeart(); }
+                int destination = pendingViewerIndex ?? position;
+                bool leave = returnAfterFavorite;
+                pendingViewerIndex = null;
+                returnAfterFavorite = loadingFavorite = false;
+                if (!closing) {
+                    film.IsEnabled = true;
+                    if (committed && leave) {
+                        position = destination;
+                        CloseViewer();
+                    } else if (committed && destination != position) ShowPhoto(destination);
+                    else UpdateHeart();
+                }
             }
         }
 
@@ -502,9 +530,9 @@ namespace FrameShelf {
                 else if (e.Key == Key.F11 && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat) ToggleViewerFullscreen(); }
                 else if (e.Key == Key.Left) Step(-1);
                 else if (e.Key == Key.Right) Step(1);
-                else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.None) { if (Find<Button>("Heart").IsEnabled) _ = ToggleCurrentFavorite(); }
-                else if (e.Key == Key.Home) { if (!loadingFavorite && position > 0) ShowPhoto(0); }
-                else if (e.Key == Key.End) { if (!loadingFavorite && position < sequence.Count - 1) ShowPhoto(sequence.Count - 1); }
+                else if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.None) { if (!e.IsRepeat && Find<Button>("Heart").IsEnabled) _ = ToggleCurrentFavorite(); }
+                else if (e.Key == Key.Home) { NavigateViewer(0); }
+                else if (e.Key == Key.End) { NavigateViewer(sequence.Count - 1); }
                 else if (Keyboard.Modifiers == ModifierKeys.Control && (e.Key == Key.D0 || e.Key == Key.NumPad0)) ResetZoom();
                 else if (Keyboard.Modifiers == ModifierKeys.Control && (e.Key == Key.D1 || e.Key == Key.NumPad1)) ShowActualPixels();
                 else if ((Keyboard.Modifiers & ~ModifierKeys.Shift) == ModifierKeys.None &&

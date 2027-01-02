@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$DeliveredInno, [Parameter(Mandatory)][string]$LegacyMsi, [Parameter(Mandatory)][string]$FirstInno, [Parameter(Mandatory)][string]$BaselineInno, [Parameter(Mandatory)][string]$PreviousReleaseInno, [Parameter(Mandatory)][string]$LatestDeliveredInno)
+param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$PreviousInno, [Parameter(Mandatory)][string]$DeliveredInno, [Parameter(Mandatory)][string]$LegacyMsi, [Parameter(Mandatory)][string]$FirstInno, [Parameter(Mandatory)][string]$BaselineInno, [Parameter(Mandatory)][string]$PreviousReleaseInno, [Parameter(Mandatory)][string]$LatestDeliveredInno, [string]$ExpectedVersion = '1.3.7', [string]$SidebarInno, [switch]$PngOnly)
 $ErrorActionPreference = 'Stop'
 $Setup = (Resolve-Path -LiteralPath $Setup).Path
 $PreviousInno = (Resolve-Path -LiteralPath $PreviousInno).Path
@@ -158,6 +158,7 @@ function CheckFavorite($directory, $photo, [switch]$SetFavorite) {
     }
 }
 function CheckFavoriteUpgrade($baseline, $baselineVersion, $label) {
+    Write-Output "FAVORITE_UPGRADE $label $baselineVersion -> $ExpectedVersion"
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
     $photo = Join-Path $logDir ("upgrade-favorite-$label.png")
     $bitmap = [Drawing.Bitmap]::new(37,19)
@@ -177,7 +178,7 @@ function CheckFavoriteUpgrade($baseline, $baselineVersion, $label) {
             CheckFavorite $alternate $photo -SetFavorite
             Check (Test-Path -LiteralPath (Join-Path $gallery 'library.sqlite')) 'old installed app wrote a real gallery database'
             SilentSetup $Setup ("upgrade-favorite-$label")
-            CheckInstall $alternate '1.3.7'
+            CheckInstall $alternate $ExpectedVersion
             CheckFavorite $alternate $photo
             Check ((Get-FileHash -LiteralPath $photo -Algorithm SHA256).Hash -eq $hash) 'upgrade preserves the original PNG byte-for-byte'
         } finally {
@@ -339,21 +340,21 @@ try {
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'removing legacy MSI preserves the library area'
 
     SilentSetup $Setup 'defaults'
-    CheckInstall $default '1.3.7'
+    CheckInstall $default $ExpectedVersion
     Uninstall $default 'uninstall-default'
     Check ([InnoControls]::BrandedExecutable($Setup)) 'setup executable contains the FrameShelf icon'
     CustomWizard
-    CheckInstall $alternate '1.3.7'
+    CheckInstall $alternate $ExpectedVersion
     Check ([InnoControls]::BrandedExecutable((Join-Path $alternate 'FrameShelf.exe'))) 'installed executable contains the FrameShelf icon'
-    CheckInstalledWebp $alternate
+    if (!$PngOnly) { CheckInstalledWebp $alternate }
     SilentSetup $PreviousInno 'downgrade-blocked' $false
-    CheckInstall $alternate '1.3.7'
+    CheckInstall $alternate $ExpectedVersion
     Uninstall $alternate 'uninstall-before-upgrade'
     Run $PreviousInno ('/VERYSILENT /SUPPRESSMSGBOXES /SP- /NORESTART /LANG=en /DIR="' + $alternate + '"')
     CheckInstall $alternate '1.1.16'
     CheckLockedUpgrade $alternate '1.1.16'
     SilentSetup $Setup 'upgrade-from-1.1.16'
-    CheckInstall $alternate '1.3.7'
+    CheckInstall $alternate $ExpectedVersion
     Uninstall $alternate 'uninstall-custom'
     Check (!(Test-Path $key) -and !(Test-Path (Join-Path $alternate 'FrameShelf.exe'))) 'uninstall removes application files and its setup record'
     foreach ($ext in 'jpg','jpeg','png','webp') {
@@ -366,6 +367,7 @@ try {
     CheckFavoriteUpgrade $BaselineInno '1.3.4' 'baseline-88b68ce'
     CheckFavoriteUpgrade $PreviousReleaseInno '1.3.5' 'delivered-9096643'
     CheckFavoriteUpgrade $LatestDeliveredInno '1.3.6' 'delivered-1f66f69'
+    if ($SidebarInno) { CheckFavoriteUpgrade $SidebarInno '1.3.7' 'sidebar-fb1119d' }
     Check ([IO.File]::ReadAllText($marker) -eq 'keep gallery data') 'upgrade and uninstall do not remove the library'
 } finally {
     if (Test-Path $key) {

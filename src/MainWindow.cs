@@ -506,11 +506,16 @@ namespace FrameShelf {
                 : page == Favorites ? "将鼠标移到图片上，点击爱心即可收藏。" : "在缩略图的右键菜单中，可以把图片加入收藏夹。";
 
             var index = photos.FindIndex(p => p.Id == anchor);
+            // A removed anchor leaves its successor in the same slot. On undo the
+            // restored favorite can take that slot back, even in a single column.
+            bool restoredAtTop = sameAnchor && previousFirst < photos.Count && lastFavorite != null &&
+                !lastFavorite.Added && lastFavorite.Albums.ContainsKey(photos[previousFirst].Id);
             int scrollVersion = ++galleryScrollVersion;
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
                 if (scrollVersion != galleryScrollVersion) return;
                 var tiles = Descendant<Tiles>(gallery);
-                if (sameAnchor && previousFirst == index) tiles?.SetVerticalOffset(previousOffset);
+                if (sameAnchor && (index < 0 || previousFirst == index || restoredAtTop))
+                    tiles?.SetVerticalOffset(previousOffset);
                 else tiles?.AlignIndex(Math.Max(0, index));
             }));
         }

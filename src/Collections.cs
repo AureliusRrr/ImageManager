@@ -96,8 +96,9 @@ namespace FrameShelf {
             if (lastFavorite == null || batchActive || restoring) return;
             bool applied = library.UndoFavorite(lastFavorite);
             if (Find<Button>("UndoFavorite").IsKeyboardFocused) gallery.Focus();
-            DismissFavoriteNotice();
-            RefreshGallery(CurrentAnchor());
+            // The gallery can identify the restored anchor until the notice is cleared.
+            try { RefreshGallery(CurrentAnchor()); }
+            finally { DismissFavoriteNotice(); }
             if (!applied) ShowFavoriteNotice("收藏状态已变化，无法撤销");
         }
         void CreateAlbum() { EditAlbum(null); }

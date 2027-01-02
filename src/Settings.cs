@@ -187,7 +187,8 @@ namespace FrameShelf {
                     if (tiles == null) return;
                     int index = photos.FindIndex(photo => photo.Id == previousAnchor);
                     if (tiles.ColumnCount == previousColumns && Tiles.GetTileWidth(gallery) == previousTileWidth &&
-                        Tiles.GetPhotosOnly(gallery) == previousPhotosOnly && (index < 0 || index == previousFirstIndex))
+                        Tiles.GetThumbnailLayout(gallery) == previousLayout && Tiles.GetPhotosOnly(gallery) == previousPhotosOnly &&
+                        (index < 0 || index == previousFirstIndex))
                         tiles.SetVerticalOffset(previousOffset.Value);
                     else if (index >= 0) tiles.AlignIndex(index);
                 }
